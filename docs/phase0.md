@@ -48,6 +48,7 @@ Alternative over SSH (you have root): copy the file to `/mnt/ext1/applications/`
 - Compiler: Ubuntu `g++-arm-linux-gnueabihf` (GCC 13). Its output runs against the device's newer glibc 2.41 and libstdc++ (GCC 15).
 - Qt headers, `moc` and `rcc`: a host Qt 6.10.3 (`aqt install-qt linux desktop 6.10.3 linux_gcc_64`). Same version as the device's Qt 6.10.3.
 - Linking: directly against the device's own `libQt6*.so` from the `rootfs_a` dump. Every imported symbol was checked to exist in the device libraries.
+- `libinkview.so` is linked directly (as in PocketBook's own apps). It is marked as needing an executable stack, and glibc 2.41 refuses to load such a library later through `dlopen()`, which is how Qt loads the `pocketbook2` plugin. Found in the first device test (2026-12-05): "cannot enable executable stack as shared object requires".
 - Known risk: Qt feature flags in the host headers (`qconfig.h`) may differ from the device build. This does not matter for the probe; it matters if the planner uses optional features. Confidence: Strong.
 - Emulation test: the binary starts under `qemu-arm` with the device root as library root, loads the device's QtQuick modules and runs its event loop on the `offscreen` platform. The real `pocketbook2` plugin cannot run in emulation (no E-Ink hardware), so the device test is still required.
 

@@ -24,7 +24,10 @@ CXXFLAGS = -std=c++17 -O2 -fPIC -march=armv7-a -mfpu=neon -mfloat-abi=hard \
            -I$(QINC) -I$(QINC)/QtCore -I$(QINC)/QtGui -I$(QINC)/QtQml -I$(QINC)/QtQuick -Ibuild
 LDFLAGS  = -pie -L$(DLIB) -Wl,-rpath-link,$(DLIB) -Wl,--allow-shlib-undefined \
            -Wl,--as-needed -Wl,--hash-style=gnu
-LIBS     = -lQt6Quick -lQt6Qml -lQt6Gui -lQt6Core
+# libinkview.so is marked as needing an executable stack. glibc 2.41 refuses to
+# dlopen() such a library later (the pocketbook2 platform plugin needs it), so it
+# must be loaded at program start, as the built-in apps do.
+LIBS     = -lQt6Quick -lQt6Qml -lQt6Gui -lQt6Core -Wl,--no-as-needed -linkview -Wl,--as-needed
 
 OUT = build/inkpad-probe.app
 
