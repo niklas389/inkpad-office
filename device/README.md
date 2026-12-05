@@ -24,10 +24,12 @@ Screen:
 - **Clear**, **Exit**.
 
 Draw below the bar with the pen. 0.6 s after the pen lifts, the stroke area is redrawn in normal quality to remove ghosting.
-Finger touches on the canvas are ignored while the pen is out of range (palm rejection test).
+Finger touches on the canvas are ignored once a pen has been seen (palm rejection test).
 
 Log: `/mnt/ext1/inkpad-office/inktest.log` (visible over USB as `inkpad-office/inktest.log`). It records:
-- all input devices, the pen device and its pressure/tilt ranges and buttons;
+- the user and groups the app runs as, and the permissions of `/dev/input/*` (v1 found no readable input device: apps most likely run as user `reader`, uid 101, which is not in group `input`);
+- all input devices it can open, the pen device and its pressure/tilt ranges and buttons;
+- InkView's own touch data (pressure and device type: 1 = finger, 2 = pen), with raw values for the first points of each stroke, to confirm the data layout. This is the path the PocketBook Qt plugin uses (`GetTouchSection`), so it should work without access to `/dev/input`;
 - per pen stroke: duration, reports per second, pressure and tilt range, pen or eraser;
 - per drawn stroke: how long the refresh call took (average, max) for the selected mode;
 - ignored finger touches.

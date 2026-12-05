@@ -50,6 +50,23 @@ void DynamicUpdateBW(int x, int y, int w, int h);
 void DynamicUpdateA2(int x, int y, int w, int h);
 void ExitUpdateA2(void);
 
+/* Touch history kept by InkView (the system reads the input devices; apps
+ * receive the data over IPC). Layout from SDK 6.5; verified on device by the
+ * raw dump in inktest.log. */
+typedef struct iv_mtinfo_s {
+    _Bool active;
+    int x;
+    int y;
+    int pressure;
+    int devtype; /* 0 unknown, 1 capacitive (finger), 2 digitizer (pen) */
+    long long timems;
+} iv_mtinfo;
+#define MT_SECTION_LEN 2
+typedef iv_mtinfo iv_mtinfo_section[MT_SECTION_LEN];
+unsigned int GetTouchContainerLength(unsigned int index);
+iv_mtinfo_section *GetTouchSection(unsigned int index, unsigned int section);
+iv_mtinfo_section *GetLastTouchSection(unsigned int index);
+
 void SetHardTimer(const char *name, iv_timerproc tproc, int ms);
 void ClearTimer(iv_timerproc tproc);
 

@@ -129,16 +129,47 @@ static void log_abs(int fd, int code, const char *label, struct input_absinfo *o
     }
 }
 
+static void log_identity(void)
+{
+    gid_t groups[64];
+    int n = getgroups(64, groups);
+    char buf[256] = "";
+    for (int i = 0; i < n && strlen(buf) < 200; i++)
+        snprintf(buf + strlen(buf), sizeof buf - strlen(buf), "%d ", (int)groups[i]);
+    logf_("process uid=%d euid=%d gid=%d groups=[%s]", (int)getuid(), (int)geteuid(),
+          (int)getgid(), buf);
+    DIR *d = opendir("/dev/input");
+    if (!d) {
+        logf_("/dev/input: cannot list: %s", strerror(errno));
+        return;
+    }
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.')
+            continue;
+        char p[300];
+        struct stat st;
+        snprintf(p, sizeof p, "/dev/input/%s", e->d_name);
+        if (stat(p, &st) == 0)
+            logf_("  %s mode=%o uid=%d gid=%d", p, st.st_mode & 07777, (int)st.st_uid, (int)st.st_gid);
+    }
+    closedir(d);
+}
+
 static int open_pen_device(void)
 {
     int pen_fd = -1;
     char path[64];
+    log_identity();
     logf_("input devices:");
     for (int i = 0; i < 32; i++) {
         snprintf(path, sizeof path, "/dev/input/event%d", i);
         int fd = open(path, O_RDONLY);
-        if (fd < 0)
+        if (fd < 0) {
+            if (errno != ENOENT)
+                logf_(" %s: open failed: %s", path, strerror(errno));
             continue;
+        }
         char name[128] = "?";
         ioctl(fd, EVIOCGNAME(sizeof name), name);
         int is_pen = test_bit_dev(fd, EV_KEY, BTN_TOOL_PEN) &&
@@ -167,7 +198,7 @@ static int open_pen_device(void)
         }
     }
     if (pen_fd < 0)
-        logf_("no pen device found; drawing with any pointer, constant width");
+        logf_("no pen device readable; using InkView touch data for pressure and device type");
     return pen_fd;
 }
 
@@ -258,10 +289,56 @@ static long g_upd_count;
 static double g_upd_sum, g_upd_max;
 static long g_rejected;
 
+/* InkView touch data (works without access to /dev/input) */
+static struct {
+    int valid, pressure, devtype;
+} g_ti;
+static int g_ti_pmax = 1;          /* largest pressure seen, for scaling */
+static int g_seen_digitizer;       /* a pen (devtype 2) has been seen */
+static struct {
+    int pmin, pmax, dev_mask, samples, nulls;
+} g_ts;
+
+static void read_touch_info(int log_raw, int ex, int ey)
+{
+    iv_mtinfo_section *sec = GetLastTouchSection(0);
+    if (!sec) {
+        g_ti.valid = 0;
+        g_ts.nulls++;
+        if (log_raw)
+            logf_("touch info: GetLastTouchSection(0) = NULL, container length %u",
+                  GetTouchContainerLength(0));
+        return;
+    }
+    iv_mtinfo *m = &(*sec)[0];
+    g_ti.valid = 1;
+    g_ti.pressure = m->pressure;
+    g_ti.devtype = m->devtype;
+    if (m->pressure > g_ti_pmax) g_ti_pmax = m->pressure;
+    if (m->devtype == 2) g_seen_digitizer = 1;
+    g_ts.samples++;
+    if (m->pressure < g_ts.pmin) g_ts.pmin = m->pressure;
+    if (m->pressure > g_ts.pmax) g_ts.pmax = m->pressure;
+    if (m->devtype >= 0 && m->devtype < 8) g_ts.dev_mask |= 1 << m->devtype;
+    if (log_raw) {
+        const int *w = (const int *)sec;
+        logf_("touch info: event %d,%d | slot0 active=%d x=%d y=%d pressure=%d devtype=%d t=%lld "
+              "| raw words %d %d %d %d %d %d %d %d | container length %u",
+              ex, ey, (int)m->active, m->x, m->y, m->pressure, m->devtype, m->timems,
+              w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], GetTouchContainerLength(0));
+    }
+}
+
 static int pen_width(void)
 {
-    if (!g_pen.found || g_pen.p.maximum <= g_pen.p.minimum)
+    if (!g_pen.found || g_pen.p.maximum <= g_pen.p.minimum) {
+        if (g_ti.valid && g_ti.pressure > 0 && g_ti_pmax > 1) {
+            double f = (double)g_ti.pressure / g_ti_pmax;
+            if (f > 1) f = 1;
+            return 1 + (int)(f * (g_maxw - 1) + 0.5);
+        }
         return g_maxw / 2 + 1;
+    }
     int p = atomic_load(&g_pen_pressure);
     double f = (double)(p - g_pen.p.minimum) / (g_pen.p.maximum - g_pen.p.minimum);
     if (f < 0) f = 0;
@@ -389,7 +466,11 @@ static int handler(int type, int par1, int par2)
             on_bar_tap(par1);
             return 1;
         }
-        if (g_pen.found && !atomic_load(&g_pen_in_range)) {
+        memset(&g_ts, 0, sizeof g_ts);
+        g_ts.pmin = 1 << 30;
+        read_touch_info(1, par1, par2);
+        if ((g_pen.found && !atomic_load(&g_pen_in_range)) ||
+            (!g_pen.found && g_seen_digitizer && g_ti.valid && g_ti.devtype == 1)) {
             g_rejected++;
             logf_("finger touch ignored at %d,%d (pen not in range), total %ld", par1, par2, g_rejected);
             g_drawing = 0;
@@ -406,17 +487,22 @@ static int handler(int type, int par1, int par2)
         return 1;
     case EVT_POINTERMOVE:
     case EVT_POINTERDRAG:
-        if (g_drawing && par2 >= BAR_H)
+        if (g_drawing && par2 >= BAR_H) {
+            read_touch_info(g_upd_count < 3, par1, par2);
             segment(par1, par2);
+        }
         return 1;
     case EVT_POINTERUP:
         if (g_drawing) {
             if (par2 >= BAR_H)
                 segment(par1, par2);
             g_drawing = 0;
-            logf_("ui stroke [%s]: %ld updates, update call avg %.2f ms max %.2f ms",
+            read_touch_info(1, par1, par2);
+            logf_("ui stroke [%s]: %ld updates, update call avg %.2f ms max %.2f ms | "
+                  "touch info: %d samples, %d null, pressure %d..%d, devtypes mask 0x%x",
                   g_modes[g_mode].name, g_upd_count,
-                  g_upd_count ? g_upd_sum / g_upd_count : 0.0, g_upd_max);
+                  g_upd_count ? g_upd_sum / g_upd_count : 0.0, g_upd_max,
+                  g_ts.samples, g_ts.nulls, g_ts.samples ? g_ts.pmin : 0, g_ts.pmax, g_ts.dev_mask);
             g_settle_pending = 1;
             SetHardTimer("inktest_settle", on_settle, PEN_UP_SETTLE_MS);
         }
@@ -432,7 +518,7 @@ int main(void)
 {
     mkdir(LOG_DIR, 0755);
     g_log = fopen(LOG_PATH, "a");
-    logf_("---- inktest start, screen will be queried after init ----");
+    logf_("---- inktest v2 start ----");
     int fd = open_pen_device();
     if (fd >= 0) {
         pthread_t th;
