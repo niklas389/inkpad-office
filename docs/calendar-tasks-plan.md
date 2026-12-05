@@ -77,7 +77,11 @@ Implication: **reading** Proton is possible in two ways: the ICS link (supported
 | C2. Proton gateway, write | C1 plus event create/update/delete, ported from WebClients | Edit the main calendar from the device | Highest effort and breakage risk; an encryption bug could corrupt events; Calendar is being rewritten in 2026 | High |
 | D. Move off Proton Calendar | Use a CalDAV provider | Full two-way sync | Contradicts the stated choice of Proton | Not evaluated |
 
-## 5. Recommended architecture (revision 2: Option C1, then B for writes, C2 later)
+## 5. Decided architecture (revision 3, 2026-12-05): Option B
+
+Decision by the user: no Proton API. Proton is read through its "Full view" share link (ICS, read-only, up to 8 hours delay). Everything editable (tasks as VTODO, events created on the device) lives on a self-hosted CalDAV server. Proton subscribes to the device calendar as an ICS feed if it should appear there. Option C1 (gateway) stays documented below as an upgrade path if the delay becomes a problem; the device app is identical in both cases except for the Proton source.
+
+## 5a. Superseded: revision 2 (Option C1, then B for writes, C2 later)
 
 Reason for the change: the user has an always-on server and wants faster refresh than 8 hours. `go-proton-api` makes reading with decryption a moderate task; writing is a separate, riskier step that can be added later.
 
