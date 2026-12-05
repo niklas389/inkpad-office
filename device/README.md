@@ -39,6 +39,11 @@ What to report back:
 2. Which mode feels fastest and cleanest compared with the stock notes app.
 3. Optional: a slow-motion phone video (240 fps) of a fast stroke in the two best modes, to measure pen-to-ink latency.
 
+Results so far (2026-12-05):
+- v1/v2: apps run as uid 101 (`reader`), `/dev/input/event*` are `root:input 0660`, so direct access fails with Permission denied (verified).
+- v2: InkView's touch data carries pen pressure (0 to about 3400 seen, likely 12-bit) and device type, but firmware 6.11 has two extra fields compared with the SDK 6.5 struct; v3 reads it as raw words (see `ivmin.h`).
+- Fastest live-ink calls: `DynamicUpdateBW` and `PartialUpdateBW` (~0.03 ms per call, user judgement on feel); `DynamicUpdateA2` blocks ~80 ms per call.
+
 Known risks:
 - Pen positions come from InkView pointer events; if the pen does not produce them, nothing is drawn but the log still records the pen (then I switch to reading positions from the pen device).
 - Signatures in `ivmin.h` are from the public SDK 6.5; the device runs 6.11. The functions used have the same names on the device (checked with `nm`), not the same signatures (not checkable without SDK 6.11 headers).

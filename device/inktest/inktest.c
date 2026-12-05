@@ -293,10 +293,11 @@ static long g_rejected;
 static struct {
     int valid, pressure, devtype;
 } g_ti;
-static int g_ti_pmax = 1;          /* largest pressure seen, for scaling */
+static int g_ti_pmax = 4095;       /* nominal full scale (v2 log: up to ~3400) */
 static int g_seen_digitizer;       /* a pen (devtype 2) has been seen */
 static struct {
     int pmin, pmax, dev_mask, samples, nulls;
+    int t4min, t4max, t5min, t5max;
 } g_ts;
 
 static void read_touch_info(int log_raw, int ex, int ey)
@@ -310,23 +311,27 @@ static void read_touch_info(int log_raw, int ex, int ey)
                   GetTouchContainerLength(0));
         return;
     }
-    iv_mtinfo *m = &(*sec)[0];
+    const int *w = (const int *)sec;
+    int pressure = w[MT_W_PRESSURE], devtype = w[MT_W_DEVTYPE];
     g_ti.valid = 1;
-    g_ti.pressure = m->pressure;
-    g_ti.devtype = m->devtype;
-    if (m->pressure > g_ti_pmax) g_ti_pmax = m->pressure;
-    if (m->devtype == 2) g_seen_digitizer = 1;
+    g_ti.pressure = pressure;
+    g_ti.devtype = devtype;
+    if (pressure > g_ti_pmax) g_ti_pmax = pressure;
+    if (devtype == 2) g_seen_digitizer = 1;
     g_ts.samples++;
-    if (m->pressure < g_ts.pmin) g_ts.pmin = m->pressure;
-    if (m->pressure > g_ts.pmax) g_ts.pmax = m->pressure;
-    if (m->devtype >= 0 && m->devtype < 8) g_ts.dev_mask |= 1 << m->devtype;
-    if (log_raw) {
-        const int *w = (const int *)sec;
-        logf_("touch info: event %d,%d | slot0 active=%d x=%d y=%d pressure=%d devtype=%d t=%lld "
-              "| raw words %d %d %d %d %d %d %d %d | container length %u",
-              ex, ey, (int)m->active, m->x, m->y, m->pressure, m->devtype, m->timems,
-              w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], GetTouchContainerLength(0));
-    }
+    if (pressure < g_ts.pmin) g_ts.pmin = pressure;
+    if (pressure > g_ts.pmax) g_ts.pmax = pressure;
+    if (devtype >= 0 && devtype < 8) g_ts.dev_mask |= 1 << devtype;
+    if (w[MT_W_TILT_X] < g_ts.t4min) g_ts.t4min = w[MT_W_TILT_X];
+    if (w[MT_W_TILT_X] > g_ts.t4max) g_ts.t4max = w[MT_W_TILT_X];
+    if (w[MT_W_TILT_Y] < g_ts.t5min) g_ts.t5min = w[MT_W_TILT_Y];
+    if (w[MT_W_TILT_Y] > g_ts.t5max) g_ts.t5max = w[MT_W_TILT_Y];
+    if (log_raw)
+        logf_("touch info: event %d,%d | active=%d x=%d y=%d pressure=%d w4=%d w5=%d devtype=%d "
+              "| raw words %d %d %d %d %d %d %d %d %d %d %d %d | container length %u",
+              ex, ey, w[0], w[1], w[2], pressure, w[4], w[5], devtype,
+              w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9], w[10], w[11],
+              GetTouchContainerLength(0));
 }
 
 static int pen_width(void)
@@ -364,7 +369,8 @@ static void draw_bar(void)
     DrawString(2 * bw + bw / 2 + 14, 36, "Clear");
     DrawRect(3 * bw + 4, 4, bw - 8, BAR_H - 12, BLACK);
     DrawString(3 * bw + 14, 36, "Exit");
-    snprintf(buf, sizeof buf, "pen: %s", g_pen.found ? g_pen.name : "not found");
+    snprintf(buf, sizeof buf, "pen data: %s%s", g_pen.found ? g_pen.name : "InkView touch data",
+             g_seen_digitizer ? " (pen seen, finger strokes ignored)" : " (no pen seen yet)");
     SetFont(g_font, DGRAY);
     DrawString(14, 80, buf);
 }
@@ -467,7 +473,8 @@ static int handler(int type, int par1, int par2)
             return 1;
         }
         memset(&g_ts, 0, sizeof g_ts);
-        g_ts.pmin = 1 << 30;
+        g_ts.pmin = g_ts.t4min = g_ts.t5min = 1 << 30;
+        g_ts.t4max = g_ts.t5max = -(1 << 30);
         read_touch_info(1, par1, par2);
         if ((g_pen.found && !atomic_load(&g_pen_in_range)) ||
             (!g_pen.found && g_seen_digitizer && g_ti.valid && g_ti.devtype == 1)) {
@@ -499,10 +506,11 @@ static int handler(int type, int par1, int par2)
             g_drawing = 0;
             read_touch_info(1, par1, par2);
             logf_("ui stroke [%s]: %ld updates, update call avg %.2f ms max %.2f ms | "
-                  "touch info: %d samples, %d null, pressure %d..%d, devtypes mask 0x%x",
+                  "touch info: %d samples, %d null, pressure %d..%d, devtypes mask 0x%x (2=finger 4=pen), w4 %d..%d, w5 %d..%d",
                   g_modes[g_mode].name, g_upd_count,
                   g_upd_count ? g_upd_sum / g_upd_count : 0.0, g_upd_max,
-                  g_ts.samples, g_ts.nulls, g_ts.samples ? g_ts.pmin : 0, g_ts.pmax, g_ts.dev_mask);
+                  g_ts.samples, g_ts.nulls, g_ts.samples ? g_ts.pmin : 0, g_ts.pmax, g_ts.dev_mask,
+                  g_ts.t4min, g_ts.t4max, g_ts.t5min, g_ts.t5max);
             g_settle_pending = 1;
             SetHardTimer("inktest_settle", on_settle, PEN_UP_SETTLE_MS);
         }
@@ -518,7 +526,7 @@ int main(void)
 {
     mkdir(LOG_DIR, 0755);
     g_log = fopen(LOG_PATH, "a");
-    logf_("---- inktest v2 start ----");
+    logf_("---- inktest v3 start ----");
     int fd = open_pen_device();
     if (fd >= 0) {
         pthread_t th;
