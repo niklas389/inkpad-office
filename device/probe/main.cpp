@@ -20,6 +20,8 @@
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
+#include <dlfcn.h>
+#include <ucontext.h>
 #include <execinfo.h>
 #include <fcntl.h>
 #include <thread>
@@ -45,16 +47,82 @@ static void rawLog(const char *s)
     (void)r;
 }
 
-static void crashHandler(int sig)
+using SigactionFn = int (*)(int, const struct sigaction *, struct sigaction *);
+static SigactionFn realSigaction();
+
+static void crashHandler(int sig, siginfo_t *info, void *ucv)
 {
-    char buf[64];
-    snprintf(buf, sizeof buf, "\n!!!! fatal signal %d, backtrace:\n", sig);
+    char buf[128];
+    snprintf(buf, sizeof buf, "\n!!!! fatal signal %d, code %d, fault address %p, backtrace:\n",
+             sig, info ? info->si_code : 0, info ? info->si_addr : nullptr);
     rawLog(buf);
     void *frames[64];
     const int n = backtrace(frames, 64);
     backtrace_symbols_fd(frames, n, STDERR_FILENO);
-    signal(sig, SIG_DFL);
+    // backtrace() often stops at the signal frame on ARM: also print the registers
+    // and every stack word, so return addresses can be resolved offline with the maps.
+    if (auto *uc = static_cast<ucontext_t *>(ucv)) {
+        const auto &m = uc->uc_mcontext;
+        snprintf(buf, sizeof buf, "!!!! pc %08lx lr %08lx sp %08lx fp %08lx\n",
+                 m.arm_pc, m.arm_lr, m.arm_sp, m.arm_fp);
+        rawLog(buf);
+        rawLog("!!!! stack words:\n");
+        const unsigned long *sp = reinterpret_cast<const unsigned long *>(m.arm_sp);
+        for (int i = 0; i < 512; ++i) {
+            snprintf(buf, sizeof buf, "%08lx%c", sp[i], (i % 8 == 7) ? '\n' : ' ');
+            rawLog(buf);
+        }
+    }
+    rawLog("!!!! mappings:\n");
+    const int maps = open("/proc/self/maps", O_RDONLY);
+    if (maps >= 0) {
+        char chunk[4096];
+        ssize_t len;
+        while ((len = read(maps, chunk, sizeof chunk)) > 0) {
+            ssize_t r = write(STDERR_FILENO, chunk, len);
+            (void)r;
+        }
+        close(maps);
+    }
+    struct sigaction dfl = {};
+    dfl.sa_handler = SIG_DFL;
+    realSigaction()(sig, &dfl, nullptr);
     raise(sig);
+}
+
+// PocketBook's logging library (P7) installs its own crash handlers, which print no
+// backtrace. While g_keepCrashHandlers is set, requests to replace the handlers of
+// fatal signals are ignored. Defining sigaction()/signal() here interposes them for
+// all shared libraries of the process.
+static std::atomic<bool> g_keepCrashHandlers{false};
+static bool isFatal(int sig)
+{
+    return sig == SIGSEGV || sig == SIGABRT || sig == SIGBUS || sig == SIGILL || sig == SIGFPE;
+}
+static SigactionFn realSigaction()
+{
+    static SigactionFn fn = reinterpret_cast<SigactionFn>(dlsym(RTLD_NEXT, "sigaction"));
+    return fn;
+}
+extern "C" int sigaction(int sig, const struct sigaction *act, struct sigaction *old)
+{
+    if (act && g_keepCrashHandlers && isFatal(sig)) {
+        char buf[96];
+        snprintf(buf, sizeof buf, "probe: kept own handler for signal %d (a library tried to replace it)\n", sig);
+        rawLog(buf);
+        return realSigaction()(sig, nullptr, old);
+    }
+    return realSigaction()(sig, act, old);
+}
+extern "C" sighandler_t signal(int sig, sighandler_t handler)
+{
+    struct sigaction act = {}, old = {};
+    act.sa_handler = handler;
+    sigemptyset(&act.sa_mask);
+    act.sa_flags = SA_RESTART;
+    if (sigaction(sig, &act, &old) != 0)
+        return SIG_ERR;
+    return old.sa_handler;
 }
 
 static QByteArray readProcFile(const QByteArray &path)
@@ -157,11 +225,17 @@ int main(int argc, char *argv[])
         close(fd);
     }
     setvbuf(stdout, nullptr, _IOLBF, 0);
-    for (int sig : {SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGFPE})
-        signal(sig, crashHandler);
+    for (int sig : {SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGFPE}) {
+        struct sigaction act = {};
+        act.sa_sigaction = crashHandler;
+        sigemptyset(&act.sa_mask);
+        act.sa_flags = SA_SIGINFO | SA_RESETHAND;
+        realSigaction()(sig, &act, nullptr);
+    }
+    g_keepCrashHandlers = true;
     qInstallMessageHandler(logHandler);
 
-    qInfo() << "---- probe 3 start, pid" << getpid() << "uid" << getuid() << "ppid" << getppid();
+    qInfo() << "---- probe 4 start, pid" << getpid() << "uid" << getuid() << "ppid" << getppid();
     qInfo() << "parent:" << readProcFile("/proc/" + QByteArray::number(getppid()) + "/cmdline").replace('\0', ' ');
     for (int i = 0; i < argc; ++i)
         qInfo() << "argv[" << i << "]" << argv[i];

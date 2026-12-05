@@ -23,7 +23,8 @@ CXXFLAGS = -std=c++17 -O2 -fPIC -march=armv7-a -mfpu=neon -mfloat-abi=hard \
            -DQT_NO_DEBUG -DQT_CORE_LIB -DQT_GUI_LIB -DQT_QML_LIB -DQT_QUICK_LIB \
            -I$(QINC) -I$(QINC)/QtCore -I$(QINC)/QtGui -I$(QINC)/QtQml -I$(QINC)/QtQuick -Ibuild
 LDFLAGS  = -pie -L$(DLIB) -Wl,-rpath-link,$(DLIB) -Wl,--allow-shlib-undefined \
-           -Wl,--as-needed -Wl,--hash-style=gnu
+           -Wl,--as-needed -Wl,--hash-style=gnu \
+           -Wl,--export-dynamic-symbol=sigaction -Wl,--export-dynamic-symbol=signal
 # libinkview.so is marked as needing an executable stack. glibc 2.41 refuses to
 # dlopen() such a library later (the pocketbook2 platform plugin needs it), so it
 # must be loaded at program start, as the built-in apps do.
