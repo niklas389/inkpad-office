@@ -129,6 +129,8 @@ Server: one small Radicale instance (container or package) on a NAS, VPS or home
 
 ## 7. Questions and challenges
 
+Decided 2026-12-05: tasks are real CalDAV tasks (VTODO) on the user's server, not Proton events. Write-back to Proton (C2) is therefore not needed for tasks.
+
 Revision 2 status: questions 2 and 6 are answered; 1, 3 and 4 are partly answered (see section 1). Remaining:
 - **Tasks as Proton events**: should the new task list stay inside Proton (tasks stored as events, visible everywhere Proton is) or move to CalDAV VTODO (real tasks with due dates and completion, but not visible in the Proton apps)? The first needs write-back (C2).
 - **Account risk**: the gateway holds keys that decrypt the whole Proton account's calendars. A dedicated Proton account sharing its calendars would limit that, if the plan allows sharing.
