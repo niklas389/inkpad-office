@@ -42,6 +42,7 @@ What to report back:
 Results so far (2026-12-05):
 - v1/v2: apps run as uid 101 (`reader`), `/dev/input/event*` are `root:input 0660`, so direct access fails with Permission denied (verified).
 - v2: InkView's touch data carries pen pressure (0 to about 3400 seen, likely 12-bit) and device type, but firmware 6.11 has two extra fields compared with the SDK 6.5 struct; v3 reads it as raw words (see `ivmin.h`).
+- v3 (confirmed on device): word 6 is the device type (2 = pen, 1 = finger; finger strokes were rejected after the first pen stroke), pressure reaches about 3,300, words 4/5 vary with pen angle (likely tilt, units unknown), word 8 is a millisecond timestamp.
 - Fastest live-ink calls: `DynamicUpdateBW` and `PartialUpdateBW` (~0.03 ms per call, user judgement on feel); `DynamicUpdateA2` blocks ~80 ms per call.
 
 Known risks:

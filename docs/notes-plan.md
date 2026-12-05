@@ -112,6 +112,13 @@ Consequence: our app can be a **Qt 6 app that links the device's own Qt** and us
 
 Phase 1 is independent of Phases 0 and 2 and can start immediately.
 
+### Phase 0 results (2026-12-05, inktest v1 to v3 on the device)
+
+- Apps run as uid 101 and cannot open `/dev/input` (Permission denied). Pen data comes through InkView's touch history instead, the same source the PocketBook Qt plugin uses. Verified.
+- That data gives pen pressure (up to about 3,300 seen), pen versus finger, and two values that are likely tilt. Firmware 6.11 adds two fields compared with the public SDK 6.5 struct. Verified.
+- Palm rejection by device type works. Verified.
+- Live ink: `DynamicUpdateBW` (used by the stock app) and `PartialUpdateBW` feel fastest; `DynamicUpdateA2` blocks about 80 ms per call. Measured call times; pen-to-ink latency not measured with a camera.
+
 ## 6. Needed from you
 
 Received: rootfs_a dump, Samsung Notes 4.4.49.69 APK, boot chain notes, answers.
