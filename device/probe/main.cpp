@@ -16,20 +16,67 @@
 #include <QTabletEvent>
 #include <QTextStream>
 #include <QTouchEvent>
+#include <atomic>
+#include <chrono>
+#include <csignal>
 #include <cstdlib>
+#include <execinfo.h>
+#include <fcntl.h>
+#include <thread>
+#include <unistd.h>
 
-static QFile *g_log = nullptr;
+extern char **environ;
+
+// stdout and stderr are redirected to the log file, so output of PocketBook's own
+// libraries (printf, pb_print_log) lands in the log as well.
 static QMutex g_logMutex;
 
 static void logHandler(QtMsgType, const QMessageLogContext &, const QString &msg)
 {
     QMutexLocker lock(&g_logMutex);
-    const QString line = QDateTime::currentDateTime().toString(Qt::ISODateWithMs) + ' ' + msg + '\n';
-    if (g_log) {
-        g_log->write(line.toUtf8());
-        g_log->flush();
+    const QByteArray line = (QDateTime::currentDateTime().toString(Qt::ISODateWithMs) + ' ' + msg + '\n').toUtf8();
+    ssize_t r = write(STDERR_FILENO, line.constData(), line.size());
+    (void)r;
+}
+
+static void rawLog(const char *s)
+{
+    ssize_t r = write(STDERR_FILENO, s, strlen(s));
+    (void)r;
+}
+
+static void crashHandler(int sig)
+{
+    char buf[64];
+    snprintf(buf, sizeof buf, "\n!!!! fatal signal %d, backtrace:\n", sig);
+    rawLog(buf);
+    void *frames[64];
+    const int n = backtrace(frames, 64);
+    backtrace_symbols_fd(frames, n, STDERR_FILENO);
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+static QByteArray readProcFile(const QByteArray &path)
+{
+    QFile f(QString::fromLatin1(path));
+    return f.open(QIODevice::ReadOnly) ? f.readAll().trimmed() : QByteArray("<unreadable>");
+}
+
+// Reports where the main thread is waiting if start-up stalls.
+static std::atomic<bool> g_started{false};
+static void watchdog(pid_t tid)
+{
+    for (int i = 1; i <= 20 && !g_started; ++i) {
+        std::this_thread::sleep_for(std::chrono::seconds(3));
+        if (g_started)
+            break;
+        const QByteArray base = "/proc/self/task/" + QByteArray::number(tid);
+        qWarning().noquote() << "watchdog:" << i * 3 << "s, still starting. wchan="
+                             << readProcFile(base + "/wchan") << "syscall="
+                             << readProcFile(base + "/syscall") << "\nkernel stack:\n"
+                             << readProcFile(base + "/stack");
     }
-    fputs(line.toUtf8().constData(), stderr);
 }
 
 class InputProbe : public QObject
@@ -97,13 +144,34 @@ int main(int argc, char *argv[])
         qputenv("QT_QPA_PLATFORM", "pocketbook2");
     QCoreApplication::addLibraryPath(QStringLiteral("/ebrmain/plugins"));
 
-    QFile log(QStringLiteral("/mnt/ext1/inkpad-probe.log"));
-    if (log.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text))
-        g_log = &log;
-    qInstallMessageHandler(logHandler);
-    qInfo() << "---- probe start, QT_QPA_PLATFORM =" << qgetenv("QT_QPA_PLATFORM");
+    // Verbose Qt logging of plugin loading and the platform plugin, unless set by the caller.
+    if (!qEnvironmentVariableIsSet("QT_DEBUG_PLUGINS"))
+        qputenv("QT_DEBUG_PLUGINS", "1");
+    if (!qEnvironmentVariableIsSet("QT_LOGGING_RULES"))
+        qputenv("QT_LOGGING_RULES", "qt.qpa.*=true;qt.core.plugin.*=true");
 
+    const int fd = open("/mnt/ext1/inkpad-probe.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (fd >= 0) {
+        dup2(fd, STDOUT_FILENO);
+        dup2(fd, STDERR_FILENO);
+        close(fd);
+    }
+    setvbuf(stdout, nullptr, _IOLBF, 0);
+    for (int sig : {SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGFPE})
+        signal(sig, crashHandler);
+    qInstallMessageHandler(logHandler);
+
+    qInfo() << "---- probe 3 start, pid" << getpid() << "uid" << getuid() << "ppid" << getppid();
+    qInfo() << "parent:" << readProcFile("/proc/" + QByteArray::number(getppid()) + "/cmdline").replace('\0', ' ');
+    for (int i = 0; i < argc; ++i)
+        qInfo() << "argv[" << i << "]" << argv[i];
+    for (char **e = environ; *e; ++e)
+        qInfo() << "env" << *e;
+
+    std::thread(watchdog, gettid()).detach();
+    qInfo() << "creating QGuiApplication";
     QGuiApplication app(argc, argv);
+    g_started = true;
     qInfo() << "Qt runtime" << qVersion() << "built against" << QT_VERSION_STR
             << "platform" << QGuiApplication::platformName();
 
@@ -133,6 +201,7 @@ int main(int argc, char *argv[])
             qWarning().noquote() << "qml:" << e.toString();
     });
     engine.load(QUrl(QStringLiteral("qrc:/probe/Main.qml")));
+    qInfo() << "QML loaded";
     if (engine.rootObjects().isEmpty()) {
         qCritical() << "QML failed to load";
         return 1;
