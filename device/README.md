@@ -1,0 +1,42 @@
+# InkPad One device code
+
+## Build
+
+Requirements: Linux, `gcc-arm-linux-gnueabihf` (Debian/Ubuntu package), `e2fsprogs` (for `debugfs`), `p7zip-full`.
+
+```sh
+# 1. link-time sysroot from your rootfs dump (copies /usr/lib only, not committed)
+device/sysroot/make-sysroot.sh /path/to/rootfs_a.7z.001
+# 2. build
+make -C device/inktest
+```
+
+The app is linked against the device's `libinkview.so`. Our own code uses the toolchain's glibc (2.39), which the device's glibc 2.41 runs. Checked: under `qemu-arm` with the dump as root, every symbol resolves and InkView starts (it then stops, because there is no PocketBook hardware).
+
+## inktest.app (Phase 0)
+
+Install: connect the InkPad over USB and copy `device/inktest/inktest.app` into the `applications` folder of the device storage (`/mnt/ext1/applications/`). Start it from the Apps list.
+
+Screen:
+- **Mode** (tap to cycle): the InkView call used for live ink.
+  `DynamicUpdateBW` is what the stock notes app uses; the others are `DynamicUpdateA2`, `PartialUpdateBW`, `DynamicUpdate`, `PartialUpdate`.
+- **Width**: maximum stroke width; actual width follows pen pressure.
+- **Clear**, **Exit**.
+
+Draw below the bar with the pen. 0.6 s after the pen lifts, the stroke area is redrawn in normal quality to remove ghosting.
+Finger touches on the canvas are ignored while the pen is out of range (palm rejection test).
+
+Log: `/mnt/ext1/inkpad-office/inktest.log` (visible over USB as `inkpad-office/inktest.log`). It records:
+- all input devices, the pen device and its pressure/tilt ranges and buttons;
+- per pen stroke: duration, reports per second, pressure and tilt range, pen or eraser;
+- per drawn stroke: how long the refresh call took (average, max) for the selected mode;
+- ignored finger touches.
+
+What to report back:
+1. The log file after a few strokes in each mode, including the side button and eraser.
+2. Which mode feels fastest and cleanest compared with the stock notes app.
+3. Optional: a slow-motion phone video (240 fps) of a fast stroke in the two best modes, to measure pen-to-ink latency.
+
+Known risks:
+- Pen positions come from InkView pointer events; if the pen does not produce them, nothing is drawn but the log still records the pen (then I switch to reading positions from the pen device).
+- Signatures in `ivmin.h` are from the public SDK 6.5; the device runs 6.11. The functions used have the same names on the device (checked with `nm`), not the same signatures (not checkable without SDK 6.11 headers).
