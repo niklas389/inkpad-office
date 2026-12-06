@@ -29,6 +29,7 @@ public:
     bool showContinueReading() const { return m_showReading; }
     int calendarDays() const { return m_calendarDays; }
     QString status() const { return m_status; }
+    int bottomInset() const { return m_bottomInset; }   // -1 = automatic
 
     Q_INVOKABLE void reload();               // config and app list
     Q_INVOKABLE void refreshReading();       // KOReader last book
@@ -53,6 +54,7 @@ private:
     int m_columns = 4;
     bool m_showReading = true;
     int m_calendarDays = 1;
+    int m_bottomInset = -1;
     QVariantMap m_reading;
     QString m_status;
 };

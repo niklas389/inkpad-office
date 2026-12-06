@@ -154,6 +154,8 @@ void Launcher::reload()
     const int days = widgets.value("calendar_days").toInt(1);
     m_calendarDays = (days == 2 || days == 7) ? days : 1;
 
+    m_bottomInset = cfg.value("bottom_inset").toInt(-1);
+
     const QStringList hidden = toStringList(cfg.value("hidden"), {});
 
     auto build = [this](const QStringList &ids) {

@@ -3,6 +3,7 @@
 // in docs/phase0.md.
 
 #include "launcher.h"
+#include "inkview_tasks.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -107,6 +108,10 @@ int main(int argc, char *argv[])
     if (!qEnvironmentVariableIsSet("QT_QPA_PLATFORM"))
         qputenv("QT_QPA_PLATFORM", "pocketbook2");
     qputenv("QSG_RENDER_LOOP", "threaded");
+    // Log the InkView events the platform plugin receives ("Handle event type N"),
+    // to see what the home gesture sends. Diagnostic for M1.
+    if (!qEnvironmentVariableIsSet("QT_LOGGING_RULES"))
+        qputenv("QT_LOGGING_RULES", "qt.qpa.*=true");
     QCoreApplication::setSetuidAllowed(true);
     QCoreApplication::addLibraryPath(QStringLiteral("/ebrmain/plugins"));
     QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
@@ -124,6 +129,23 @@ int main(int argc, char *argv[])
     engine.rootContext()->setContextProperty(QStringLiteral("windowWidth"), screen.width());
     engine.rootContext()->setContextProperty(QStringLiteral("windowHeight"), screen.height());
     engine.rootContext()->setContextProperty(QStringLiteral("launcher"), &launcher);
+
+    // Space taken by the system status bar at the bottom: InkView's PanelHeight(),
+    // or the part of the screen Qt reports as unavailable; a config value overrides both.
+    int inset = 0;
+    if (!offscreen) {
+        const QRect avail = app.primaryScreen()->availableGeometry();
+        inset = qMax(0, screen.height() - (avail.y() + avail.height()));
+#ifdef INKPAD_DEVICE
+        const int panel = PanelHeight();
+        qInfo() << "PanelHeight" << panel << "available geometry" << avail;
+        inset = qMax(inset, panel);
+#endif
+    }
+    if (launcher.bottomInset() >= 0)
+        inset = launcher.bottomInset();
+    qInfo() << "bottom inset" << inset;
+    engine.rootContext()->setContextProperty(QStringLiteral("bottomInset"), inset);
     QObject::connect(&engine, &QQmlApplicationEngine::warnings, [](const QList<QQmlError> &w) {
         for (const auto &e : w)
             qWarning().noquote() << "qml:" << e.toString();

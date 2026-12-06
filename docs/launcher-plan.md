@@ -65,3 +65,13 @@ Install for every milestone: copy `bookshelf.app` (and its folder) to `system/bi
 - Starting apps: `OpenBook(path, params, 0)` for apps, as the stock home screen starts Settings; `NewTask(path, argv, appname, title, NULL, 0)` with `argv = {path, book, NULL}` for KOReader with a book. Before starting, `FindTaskByAppName` + `SetActiveTask` switch to an already running instance. Signatures checked against the stock home screen's call sites (Strong); `argv[0]` convention not verified (Guess), M1 logs the result.
 - Continue reading: `lastfile` from `koreader/settings.reader.lua`, progress from the book's sidecar (`<book>.sdr/metadata.<ext>.lua`, `percent_finished`).
 - Safety: if `system/inkpad-launcher/disable` exists, or the launcher started 3 times within 2 minutes without running 30 s, it hands over to the stock home screen (`exec /ebrmain/bin/bookshelf.app`). QML load failure does the same.
+
+## 8. Device test of M1 (2026-12-06)
+
+Works: launcher starts at boot, apps start, Settings' house button returns home.
+
+Problems:
+- Home gesture (swipe up) and the Library's "home" button do not return to the launcher. Both likely send monitor the "open main menu" request (`OpenMainMenu`, message `0x106`; monitor handler at `0x20230`), which reaches the stock home screen's task through monitor's task manager. Hypothesis: the Qt plugin registers the task with its own flags (the probe got `0x80`), replacing the home flags monitor sets (`0x4110`/`0x4190`). To check in `launcher.log` ("Starting task ... flags").
+- Dock covered by the system status bar. M1.1 keeps `PanelHeight()` (or the unavailable screen area) free at the bottom; `bottom_inset` in the config overrides it.
+
+Later: app icons.

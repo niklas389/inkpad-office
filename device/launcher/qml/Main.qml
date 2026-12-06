@@ -119,7 +119,7 @@ Window {
     // ---------------- all apps page ----------------
     Item {
         anchors.fill: parent
-        anchors.bottomMargin: dock.height
+        anchors.bottomMargin: dock.height + bottomInset
         visible: root.showAll
         Text {
             id: allTitle
@@ -153,7 +153,7 @@ Window {
 
     Rectangle {
         id: dock
-        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; bottomMargin: bottomInset }
         height: 200
         color: "white"
         Rectangle { anchors { left: parent.left; right: parent.right; top: parent.top } height: 3; color: "black" }

@@ -1,4 +1,4 @@
-# InkPad launcher (milestone 1)
+# InkPad launcher (milestone 1.1)
 
 Replaces the stock home screen. `monitor.app` starts `system/bin/bookshelf.app` from the device drive instead of the stock home screen (see `docs/home-screen.md`). Plan: `docs/launcher-plan.md`.
 
@@ -24,7 +24,10 @@ M1 content: bottom dock, app grid, "All apps" page, KOReader "continue reading" 
 4. Settings and Library (grid) start; Home returns to the launcher each time.
 5. "All apps" lists your apps from `applications/` and the PocketBook apps; tapping one starts it.
 6. Leave the launcher open for a few minutes: the clock updates; note any flashing or ghosting.
-7. Send `system/inkpad-launcher/launcher.log`.
+7. Open the Library, then use the home gesture (swipe up from the bottom) and the Library's home button once each.
+8. Send `system/inkpad-launcher/launcher.log`.
+
+If the dock is still covered by the status bar, set `"bottom_inset"` (pixels) in `system/config/inkpad-launcher.json`.
 
 ## Build
 
