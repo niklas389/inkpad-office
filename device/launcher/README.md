@@ -61,6 +61,8 @@ calendars (`[proton]`, `[calendar1]`...) and the task server (`[caldav]`) there 
 
 ## Build
 
+Needs libical headers (`apt install libical-dev`; path in `ICAL_INC`).
+
 ```sh
 make DEVICE_ROOT=<extracted rootfs> QT_HOST=~/qt/6.10.3/gcc_64        # device binary
 make host QT_HOST=~/qt/6.10.3/gcc_64                                  # PC build
