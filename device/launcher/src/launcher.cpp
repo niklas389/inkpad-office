@@ -15,13 +15,14 @@
 
 namespace {
 
-struct Builtin { const char *id, *title, *path, *icon; };
+struct Builtin { const char *id, *title, *path, *icon; const char *res = ""; };
 
 // Stock apps (paths and theme icon names from /ebrmain/config/desktop/apps_db.json,
 // firmware 6.11).
 const Builtin kBuiltins[] = {
     {"koreader",       "KOReader",   "/mnt/ext1/applications/koreader.app", ""},
-    {"planner",        "Planner",    "/mnt/ext1/applications/inkpad-planner.app", ""},
+    {"planner",        "Planner",    "/mnt/ext1/applications/inkpad-planner.app", "", ":/launcher/icons/planner"},
+    {"notes",          "InkPad Notes", "/mnt/ext1/applications/inkpad-notes.app", "", ":/launcher/icons/notes"},
     {"pb.settings",    "Settings",   "/ebrmain/bin/settings.app",      "desktop_app_settings"},
     {"pb.library",     "Library",    "/ebrmain/bin/explorer.app",      "desktop_app_library"},
     {"pb.browser",     "Browser",    "/ebrmain/bin/webbrowser.sh",     "desktop_app_webbrowser"},
@@ -39,7 +40,7 @@ const Builtin kBuiltins[] = {
 // Default categories (PocketBook-style); used until the config has "categories".
 const QList<QPair<QString, QStringList>> kDefaultCategories = {
     {"Reading",      {"koreader", "pb.library", "pb.dictionary", "pb.audiobooks"}},
-    {"Productivity", {"planner", "pb.notes", "pb.calendar", "pb.calc"}},
+    {"Productivity", {"planner", "notes", "pb.notes", "pb.calendar", "pb.calc"}},
     {"Media",        {"pb.gallery", "pb.music", "pb.browser"}},
     {"Games",        {"pb.chess", "pb.sudoku"}},
     {"System",       {"pb.settings"}},
@@ -123,7 +124,7 @@ void Launcher::discoverApps()
 {
     m_apps.clear();
     for (const auto &b : kBuiltins)
-        m_apps.insert(b.id, {{"id", b.id}, {"title", b.title}, {"path", b.path}, {"theme", b.icon}});
+        m_apps.insert(b.id, {{"id", b.id}, {"title", b.title}, {"path", b.path}, {"theme", b.icon}, {"res", b.res}});
 
     // Every executable entry in /mnt/ext1/applications (files and symlinks; KOReader's
     // folder is skipped because its launcher is koreader.app).
@@ -342,7 +343,10 @@ void Launcher::reload()
 // An entry is shown only if its program exists (apps not installed are skipped).
 QVariantMap Launcher::appEntry(const QString &id) const
 {
-    const QVariantMap e = m_apps.value(id);
+    // Older configs name these apps by file (before they became built-ins).
+    static const QHash<QString, QString> aliases{{"user.inkpad-notes", "notes"},
+                                                 {"user.inkpad-planner", "planner"}};
+    const QVariantMap e = m_apps.value(aliases.value(id, id));
     if (e.isEmpty()) {
         qWarning() << "unknown app id" << id;
         return {};
@@ -404,7 +408,7 @@ void Launcher::refreshReading()
 
 void Launcher::launch(const QString &id)
 {
-    const QVariantMap e = m_apps.value(id);
+    const QVariantMap e = appEntry(id);
     if (e.isEmpty() || e.value("special").toBool())
         return;
     startApp(e.value("path").toString(), e.value("args").toStringList(), e.value("title").toString());
@@ -537,9 +541,9 @@ QVariantMap Launcher::decorate(QVariantMap e) const
 {
     const QString id = e.value("id").toString();
     const bool custom = m_iconFiles.contains(id) && !m_iconFiles.value(id).first.isEmpty();
-    bool theme = false;
+    bool theme = !e.value("res").toString().isEmpty();   // icon shipped with the launcher
 #ifdef INKPAD_DEVICE
-    theme = !e.value("theme").toString().isEmpty();
+    theme = theme || !e.value("theme").toString().isEmpty();
 #endif
     e.insert("hasIcon", custom || theme);
     e.insert("customIcon", custom);
@@ -593,6 +597,12 @@ QImage Launcher::icon(const QString &id, bool pressed)
     }
     if (!normal.isEmpty()) {
         QImage img(dev(pressed && !pressedFile.isEmpty() ? pressedFile : normal));
+        if (!img.isNull())
+            return img;
+    }
+    const QString res = m_apps.value(id).value("res").toString();
+    if (!res.isEmpty()) {
+        QImage img(res + (pressed ? QStringLiteral("_pressed.png") : QStringLiteral(".png")));
         if (!img.isNull())
             return img;
     }
