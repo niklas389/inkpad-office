@@ -1,0 +1,66 @@
+// Page view and pen input. Live ink is drawn straight to the screen through
+// InkView (fast black-and-white update); when the pen lifts, the stroke is
+// committed to the notebook and the page image is re-rendered in grey.
+#pragma once
+#include <QElapsedTimer>
+#include <QImage>
+#include <QQuickPaintedItem>
+#include <vector>
+
+#include "inkcore/model.h"
+
+#include "notesbackend.h"
+
+class PageCanvas : public QQuickPaintedItem {
+    Q_OBJECT
+    Q_PROPERTY(NotesBackend *backend READ backend WRITE setBackend NOTIFY backendChanged)
+    Q_PROPERTY(bool penSeen READ penSeen NOTIFY penSeenChanged)
+    Q_PROPERTY(bool fastInk READ fastInk WRITE setFastInk NOTIFY fastInkChanged)
+
+public:
+    explicit PageCanvas(QQuickItem *parent = nullptr);
+    NotesBackend *backend() const { return m_backend; }
+    void setBackend(NotesBackend *b);
+    bool penSeen() const { return m_penSeen; }
+    bool fastInk() const { return m_fastInk; }
+    void setFastInk(bool v) { m_fastInk = v; emit fastInkChanged(); }
+
+    void paint(QPainter *p) override;
+
+signals:
+    void backendChanged();
+    void penSeenChanged();
+    void fastInkChanged();
+
+protected:
+    void touchEvent(QTouchEvent *e) override;
+    void mousePressEvent(QMouseEvent *e) override;   // desktop / offscreen testing
+    void mouseMoveEvent(QMouseEvent *e) override;
+    void mouseReleaseEvent(QMouseEvent *e) override;
+    void geometryChange(const QRectF &n, const QRectF &o) override;
+
+private:
+    enum class Phase { Idle, Drawing, Erasing, Lasso, Moving };
+    void rerenderAll();
+    void rerenderRegion(const inkcore::RectF &r);
+    void updateGeometry();
+    QPointF toPage(QPointF item) const;
+    QPointF toScreen(float px, float py) const;
+    void begin(QPointF itemPos, float pressure);
+    void move(QPointF itemPos, float pressure);
+    void end();
+    void liveSegment(float ax, float ay, float bx, float by, float widthPage);
+
+    NotesBackend *m_backend = nullptr;
+    QImage m_img;  // page at scale 1, Grayscale8
+    float m_scale = 1, m_ox = 0, m_oy = 0;
+    bool m_penSeen = false;
+    bool m_fastInk = true;
+    bool m_ignoreTouch = false;  // current touch is a palm/finger while pen is in use
+    Phase m_phase = Phase::Idle;
+    std::shared_ptr<inkcore::Stroke> m_stroke;
+    std::vector<inkcore::PointF> m_path;  // eraser path or lasso polygon (page units)
+    QPointF m_moveStart, m_moveLast;
+    QElapsedTimer m_clock;
+    int m_qtRepaintsPending = 0;
+};

@@ -1,0 +1,111 @@
+// Notebook library and editing state, exposed to QML.
+#pragma once
+#include <QObject>
+#include <QString>
+#include <QVariantList>
+#include <memory>
+#include <vector>
+
+#include "inkcore/editor.h"
+#include "inkcore/model.h"
+
+class NotesBackend : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QVariantList notebooks READ notebooks NOTIFY notebooksChanged)
+    Q_PROPERTY(bool isOpen READ isOpen NOTIFY documentChanged)
+    Q_PROPERTY(QString title READ title NOTIFY documentChanged)
+    Q_PROPERTY(int pageIndex READ pageIndex NOTIFY pageChanged)
+    Q_PROPERTY(int pageCount READ pageCount NOTIFY pageChanged)
+    Q_PROPERTY(QString templateName READ templateName NOTIFY pageChanged)
+    Q_PROPERTY(QString tool READ tool WRITE setTool NOTIFY toolChanged)
+    Q_PROPERTY(QString mode READ mode WRITE setMode NOTIFY toolChanged)
+    Q_PROPERTY(int sizeIndex READ sizeIndex WRITE setSizeIndex NOTIFY toolChanged)
+    Q_PROPERTY(bool canUndo READ canUndo NOTIFY historyChanged)
+    Q_PROPERTY(bool canRedo READ canRedo NOTIFY historyChanged)
+    Q_PROPERTY(bool hasSelection READ hasSelection NOTIFY selectionChanged)
+    Q_PROPERTY(bool hasClipboard READ hasClipboard NOTIFY selectionChanged)
+    Q_PROPERTY(QString status READ status NOTIFY statusChanged)
+    Q_PROPERTY(QString rootDir READ rootDir CONSTANT)
+
+public:
+    explicit NotesBackend(QObject *parent = nullptr);
+
+    QVariantList notebooks() const { return m_list; }
+    bool isOpen() const { return m_nb != nullptr; }
+    QString title() const;
+    int pageIndex() const { return (int)m_page; }
+    int pageCount() const;
+    QString templateName() const;
+    QString tool() const { return m_tool; }
+    QString mode() const { return m_mode; }
+    int sizeIndex() const { return m_size; }
+    bool canUndo() const { return m_ed && m_ed->can_undo(); }
+    bool canRedo() const { return m_ed && m_ed->can_redo(); }
+    bool hasSelection() const { return !m_sel.empty(); }
+    bool hasClipboard() const { return !m_clip.empty(); }
+    QString status() const { return m_status; }
+    QString rootDir() const { return m_root; }
+
+    void setTool(const QString &t);
+    void setMode(const QString &m);
+    void setSizeIndex(int s);
+
+    Q_INVOKABLE void refresh();
+    Q_INVOKABLE void createNotebook(const QString &title);
+    Q_INVOKABLE void openNotebook(const QString &folder);
+    Q_INVOKABLE void closeNotebook();
+    Q_INVOKABLE void deleteNotebook(const QString &folder);
+    Q_INVOKABLE QString exportPdf();
+    Q_INVOKABLE QString exportPdfOf(const QString &folder);
+    Q_INVOKABLE void nextPage();
+    Q_INVOKABLE void prevPage();
+    Q_INVOKABLE void addPage();
+    Q_INVOKABLE void deletePage();
+    Q_INVOKABLE void cycleTemplate();
+    Q_INVOKABLE void undo();
+    Q_INVOKABLE void redo();
+    Q_INVOKABLE void deleteSelection();
+    Q_INVOKABLE void copySelection();
+    Q_INVOKABLE void paste();
+    Q_INVOKABLE void scaleSelection(double f);
+    Q_INVOKABLE void rotateSelection(double degrees);
+    Q_INVOKABLE void clearSelection();
+
+    // used by PageCanvas
+    inkcore::Page *page();
+    inkcore::Editor *editor() { return m_ed.get(); }
+    size_t layer() const { return 0; }
+    inkcore::Tool toolEnum() const;
+    float strokeWidth() const;
+    const inkcore::Selection &selection() const { return m_sel; }
+    void setSelection(const inkcore::Selection &s);
+    void edited();  // after any edit: save and notify
+
+signals:
+    void notebooksChanged();
+    void documentChanged();
+    void pageChanged();      // different page or page content replaced (undo, delete)
+    void contentChanged();   // strokes on the current page changed
+    void toolChanged();
+    void historyChanged();
+    void selectionChanged();
+    void statusChanged();
+
+private:
+    void setStatus(const QString &s);
+    void save();
+    QString folderFor(const QString &title) const;
+
+    QString m_root;
+    QVariantList m_list;
+    QString m_folder;
+    std::unique_ptr<inkcore::Notebook> m_nb;
+    std::unique_ptr<inkcore::Editor> m_ed;
+    size_t m_page = 0;
+    QString m_tool = QStringLiteral("ballpoint");
+    QString m_mode = QStringLiteral("draw");
+    int m_size = 1;
+    inkcore::Selection m_sel;
+    std::vector<inkcore::StrokePtr> m_clip;
+    QString m_status;
+};

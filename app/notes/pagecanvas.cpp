@@ -1,0 +1,280 @@
+#include "pagecanvas.h"
+
+#include <QPainter>
+#include <QTouchEvent>
+#include <QtDebug>
+#include <cmath>
+
+#include "inkbridge.h"
+#include "inkcore/editor.h"
+#include "inkcore/render.h"
+#include "notesbackend.h"
+
+using namespace inkcore;
+
+PageCanvas::PageCanvas(QQuickItem *parent) : QQuickPaintedItem(parent) {
+    setAcceptTouchEvents(true);
+    setAcceptedMouseButtons(Qt::LeftButton);
+    setAntialiasing(false);
+    setOpaquePainting(true);
+    setFillColor(Qt::white);
+}
+
+void PageCanvas::setBackend(NotesBackend *b) {
+    if (m_backend == b) return;
+    if (m_backend) disconnect(m_backend, nullptr, this, nullptr);
+    m_backend = b;
+    if (b) {
+        connect(b, &NotesBackend::pageChanged, this, &PageCanvas::rerenderAll);
+        connect(b, &NotesBackend::documentChanged, this, &PageCanvas::rerenderAll);
+        connect(b, &NotesBackend::contentChanged, this, &PageCanvas::rerenderAll);
+        connect(b, &NotesBackend::selectionChanged, this, [this] { update(); });
+    }
+    emit backendChanged();
+    rerenderAll();
+}
+
+void PageCanvas::geometryChange(const QRectF &n, const QRectF &o) {
+    QQuickPaintedItem::geometryChange(n, o);
+    updateGeometry();
+    update();
+}
+
+void PageCanvas::updateGeometry() {
+    Page *p = m_backend ? m_backend->page() : nullptr;
+    float pw = p ? p->width : 1404, ph = p ? p->height : 1872;
+    if (width() <= 0 || height() <= 0) return;
+    m_scale = std::min((float)width() / pw, (float)height() / ph);
+    m_ox = ((float)width() - pw * m_scale) / 2;
+    m_oy = 0;
+}
+
+QPointF PageCanvas::toPage(QPointF item) const {
+    return {(item.x() - m_ox) / m_scale, (item.y() - m_oy) / m_scale};
+}
+
+QPointF PageCanvas::toScreen(float px, float py) const {
+    return mapToScene(QPointF(m_ox + px * m_scale, m_oy + py * m_scale));
+}
+
+static QImage toQImage(const GrayImage &g) {
+    QImage img(g.width, g.height, QImage::Format_Grayscale8);
+    for (int y = 0; y < g.height; y++) memcpy(img.scanLine(y), &g.px[(size_t)y * g.width], (size_t)g.width);
+    return img;
+}
+
+void PageCanvas::rerenderAll() {
+    updateGeometry();
+    Page *p = m_backend ? m_backend->page() : nullptr;
+    if (!p) {
+        m_img = QImage();
+        update();
+        return;
+    }
+    QElapsedTimer t;
+    t.start();
+    GrayImage g((int)p->width, (int)p->height);
+    render_page(*p, g, RectF{0, 0, p->width, p->height}, 1.0f);
+    m_img = toQImage(g);
+    qInfo() << "page rendered in" << t.elapsed() << "ms";
+    update();
+}
+
+void PageCanvas::rerenderRegion(const RectF &r) {
+    Page *p = m_backend ? m_backend->page() : nullptr;
+    if (!p || m_img.isNull() || r.empty()) return;
+    int x0 = std::max(0, (int)std::floor(r.x0) - 2), y0 = std::max(0, (int)std::floor(r.y0) - 2);
+    int x1 = std::min((int)p->width, (int)std::ceil(r.x1) + 2), y1 = std::min((int)p->height, (int)std::ceil(r.y1) + 2);
+    if (x1 <= x0 || y1 <= y0) return;
+    GrayImage g(x1 - x0, y1 - y0);
+    render_page(*p, g, RectF{(float)x0, (float)y0, (float)x1, (float)y1}, 1.0f);
+    for (int y = 0; y < g.height; y++) memcpy(m_img.scanLine(y0 + y) + x0, &g.px[(size_t)y * g.width], (size_t)g.width);
+    update(QRect((int)(m_ox + x0 * m_scale) - 2, (int)(m_oy + y0 * m_scale) - 2,
+                 (int)((x1 - x0) * m_scale) + 4, (int)((y1 - y0) * m_scale) + 4));
+}
+
+void PageCanvas::paint(QPainter *painter) {
+    if (m_img.isNull()) return;
+    painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
+    QRectF target(m_ox, m_oy, m_img.width() * m_scale, m_img.height() * m_scale);
+    painter->drawImage(target, m_img);
+    if (m_backend && m_backend->hasSelection() && m_backend->editor()) {
+        RectF b = m_backend->editor()->selection_bounds(m_backend->selection());
+        QPen pen(Qt::black, 2, Qt::DashLine);
+        painter->setPen(pen);
+        painter->setBrush(Qt::NoBrush);
+        painter->drawRect(QRectF(m_ox + b.x0 * m_scale - 6, m_oy + b.y0 * m_scale - 6,
+                                 (b.x1 - b.x0) * m_scale + 12, (b.y1 - b.y0) * m_scale + 12));
+    }
+}
+
+void PageCanvas::liveSegment(float ax, float ay, float bx, float by, float widthPage) {
+    if (!m_fastInk || !inkbridge::available()) return;
+    QPointF a = toScreen(ax, ay), b = toScreen(bx, by);
+    inkbridge::draw_segment((int)std::lround(a.x()), (int)std::lround(a.y()), (int)std::lround(b.x()),
+                            (int)std::lround(b.y()), std::max(1, (int)std::lround(widthPage * m_scale)));
+    inkbridge::flush();
+}
+
+void PageCanvas::begin(QPointF itemPos, float pressure) {
+    if (!m_backend || !m_backend->editor()) return;
+    QPointF pp = toPage(itemPos);
+    const QString mode = m_backend->mode();
+    m_path.clear();
+    m_clock.start();
+    if (mode == QLatin1String("draw")) {
+        m_phase = Phase::Drawing;
+        m_stroke = std::make_shared<Stroke>();
+        m_stroke->tool = m_backend->toolEnum();
+        m_stroke->width = m_backend->strokeWidth();
+        m_stroke->created_ms = now_ms();
+        Sample s;
+        s.x = (float)pp.x();
+        s.y = (float)pp.y();
+        s.pressure = pressure;
+        m_stroke->samples.push_back(s);
+        if (m_stroke->tool != Tool::Highlighter) liveSegment(s.x, s.y, s.x, s.y, m_stroke->width);
+    } else if (mode == QLatin1String("erase") || mode == QLatin1String("eraseArea")) {
+        m_phase = Phase::Erasing;
+        m_path.push_back({(float)pp.x(), (float)pp.y()});
+    } else if (mode == QLatin1String("lasso")) {
+        if (m_backend->hasSelection()) {
+            RectF b = m_backend->editor()->selection_bounds(m_backend->selection());
+            if (pp.x() >= b.x0 - 20 && pp.x() <= b.x1 + 20 && pp.y() >= b.y0 - 20 && pp.y() <= b.y1 + 20) {
+                m_phase = Phase::Moving;
+                m_moveStart = m_moveLast = pp;
+                return;
+            }
+            m_backend->clearSelection();
+        }
+        m_phase = Phase::Lasso;
+        m_path.push_back({(float)pp.x(), (float)pp.y()});
+    }
+}
+
+void PageCanvas::move(QPointF itemPos, float pressure) {
+    QPointF pp = toPage(itemPos);
+    switch (m_phase) {
+    case Phase::Drawing: {
+        Sample s;
+        s.x = (float)pp.x();
+        s.y = (float)pp.y();
+        s.pressure = pressure;
+        s.t_ms = (uint32_t)m_clock.elapsed();
+        const Sample &last = m_stroke->samples.back();
+        if (std::hypot(s.x - last.x, s.y - last.y) < 0.75f) return;
+        if (m_stroke->tool != Tool::Highlighter) {
+            float w = m_stroke->width;
+            if (m_stroke->tool == Tool::Ballpoint || m_stroke->tool == Tool::Pencil) w *= 0.6f + 0.4f * pressure;
+            liveSegment(last.x, last.y, s.x, s.y, w);
+        }
+        m_stroke->samples.push_back(s);
+        break;
+    }
+    case Phase::Erasing: {
+        const PointF &last = m_path.back();
+        m_path.push_back({(float)pp.x(), (float)pp.y()});
+        // feedback: thin line along the eraser path
+        liveSegment(last.x, last.y, (float)pp.x(), (float)pp.y(), 1.5f / m_scale);
+        break;
+    }
+    case Phase::Lasso: {
+        const PointF &last = m_path.back();
+        if (std::hypot(pp.x() - last.x, pp.y() - last.y) < 3) return;
+        liveSegment(last.x, last.y, (float)pp.x(), (float)pp.y(), 1.5f / m_scale);
+        m_path.push_back({(float)pp.x(), (float)pp.y()});
+        break;
+    }
+    case Phase::Moving:
+        m_moveLast = pp;
+        break;
+    case Phase::Idle:
+        break;
+    }
+}
+
+void PageCanvas::end() {
+    if (!m_backend || !m_backend->editor()) {
+        m_phase = Phase::Idle;
+        return;
+    }
+    Editor *ed = m_backend->editor();
+    size_t page = (size_t)m_backend->pageIndex(), layer = m_backend->layer();
+    switch (m_phase) {
+    case Phase::Drawing: {
+        RectF r = m_stroke->bounds();
+        ed->add_stroke(page, layer, m_stroke);
+        m_stroke.reset();
+        rerenderRegion(r);
+        m_backend->edited();
+        qInfo() << "stroke committed";
+        break;
+    }
+    case Phase::Erasing: {
+        float radius = (m_backend->mode() == QLatin1String("erase") ? 8.0f : 14.0f) * (1 + m_backend->sizeIndex());
+        RectF before;
+        for (const PointF &p : m_path) before.add(p.x, p.y, radius + 40);
+        int n = m_backend->mode() == QLatin1String("erase") ? ed->erase_strokes(page, layer, m_path, radius)
+                                                            : ed->erase_area(page, layer, m_path, radius);
+        if (n) m_backend->edited();
+        else rerenderRegion(before);  // remove eraser feedback line
+        break;
+    }
+    case Phase::Lasso: {
+        RectF r;
+        for (const PointF &p : m_path) r.add(p.x, p.y, 4);
+        Selection sel = ed->select_lasso(page, layer, m_path);
+        rerenderRegion(r);  // remove lasso line
+        m_backend->setSelection(sel);
+        break;
+    }
+    case Phase::Moving: {
+        float dx = (float)(m_moveLast.x() - m_moveStart.x()), dy = (float)(m_moveLast.y() - m_moveStart.y());
+        if (std::fabs(dx) + std::fabs(dy) > 2) {
+            ed->transform_selection(m_backend->selection(), Affine::translate(dx, dy));
+            m_backend->edited();
+        }
+        break;
+    }
+    case Phase::Idle:
+        break;
+    }
+    m_path.clear();
+    m_phase = Phase::Idle;
+}
+
+void PageCanvas::touchEvent(QTouchEvent *e) {
+    e->accept();
+    if (e->points().isEmpty()) return;
+    const QEventPoint &pt = e->points().first();
+    PenInfo pen = inkbridge::pen();
+    if (pen.valid && pen.devtype == 2 && !m_penSeen) {
+        m_penSeen = true;
+        emit penSeenChanged();
+    }
+    float pressure = pen.valid && pen.devtype == 2 ? std::max(0.05f, pen.pressure) : 0.7f;
+    switch (e->type()) {
+    case QEvent::TouchBegin:
+        // palm rejection: once a pen has been seen, finger touches do not draw
+        m_ignoreTouch = m_penSeen && pen.valid && pen.devtype == 1;
+        if (!m_ignoreTouch) begin(pt.position(), pressure);
+        break;
+    case QEvent::TouchUpdate:
+        if (!m_ignoreTouch) move(pt.position(), pressure);
+        break;
+    case QEvent::TouchEnd:
+    case QEvent::TouchCancel:
+        if (!m_ignoreTouch) {
+            move(pt.position(), pressure);
+            end();
+        }
+        m_ignoreTouch = false;
+        break;
+    default:
+        break;
+    }
+}
+
+void PageCanvas::mousePressEvent(QMouseEvent *e) { begin(e->position(), 0.7f); }
+void PageCanvas::mouseMoveEvent(QMouseEvent *e) { move(e->position(), 0.7f); }
+void PageCanvas::mouseReleaseEvent(QMouseEvent *e) { move(e->position(), 0.7f); end(); }
