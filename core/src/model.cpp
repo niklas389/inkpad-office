@@ -25,12 +25,14 @@ const char *template_name(Template t) {
     case Template::Grid: return "grid";
     case Template::Dots: return "dots";
     case Template::Cornell: return "cornell";
+    case Template::Margins: return "margins";
+    case Template::Weekly: return "weekly";
     }
     return "blank";
 }
 
 bool template_from_name(const std::string &s, Template &out) {
-    for (int i = 0; i <= 4; i++) {
+    for (int i = 0; i < kTemplateCount; i++) {
         if (s == template_name(Template(i))) { out = Template(i); return true; }
     }
     return false;

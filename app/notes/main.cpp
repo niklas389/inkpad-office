@@ -233,6 +233,22 @@ int main(int argc, char *argv[]) {
             QTest::touchEvent(w, touchDev).move(1, at({520, 320}), w).move(2, at({905, 905}), w);
             QTest::touchEvent(w, touchDev).release(1, at({520, 320}), w).stationary(2);
             QTest::touchEvent(w, touchDev).release(2, at({905, 905}), w);
+            // pinch: two fingers spread to twice their distance -> zoom 2
+            QTest::touchEvent(w, touchDev).press(5, at({500, 700}), w).press(6, at({700, 900}), w);
+            for (int i = 1; i <= 5; i++)
+                QTest::touchEvent(w, touchDev).move(5, at({500.0 - i * 20, 700.0 - i * 20}), w).move(6, at({700.0 + i * 20, 900.0 + i * 20}), w);
+            QTest::touchEvent(w, touchDev).release(5, at({400, 600}), w).release(6, at({800, 1000}), w);
+            qInfo() << "selftest: zoom after pinch" << c->property("zoom").toFloat();
+            {
+                // a stroke at zoom 2 through the view centre lands at the page point under it
+                const int before = (int)backend.page()->layers[0].strokes.size();
+                stroke({QPointF(600, 800), QPointF(640, 800)});
+                const auto &st = backend.page()->layers[0].strokes;
+                if ((int)st.size() > before)
+                    qInfo() << "selftest: zoomed stroke starts at page" << st.back()->samples.front().x << st.back()->samples.front().y;
+            }
+            QMetaObject::invokeMethod(c, "resetZoom");
+            qInfo() << "selftest: zoom after reset" << c->property("zoom").toFloat();
             const auto &strokes = backend.page()->layers[0].strokes;
             qInfo() << "selftest: touch stroke samples" << (strokes.empty() ? 0 : (int)strokes.back()->samples.size())
                     << "last x" << (strokes.empty() ? 0.f : strokes.back()->samples.back().x);

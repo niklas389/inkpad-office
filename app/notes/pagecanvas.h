@@ -6,6 +6,7 @@
 #include <QImage>
 #include <QQuickPaintedItem>
 #include <QTimer>
+#include <QMap>
 #include <vector>
 
 #include "inkcore/model.h"
@@ -18,6 +19,7 @@ class PageCanvas : public QQuickPaintedItem {
     Q_PROPERTY(NotesBackend *backend READ backend WRITE setBackend NOTIFY backendChanged)
     Q_PROPERTY(bool penSeen READ penSeen NOTIFY penSeenChanged)
     Q_PROPERTY(bool fastInk READ fastInk WRITE setFastInk NOTIFY fastInkChanged)
+    Q_PROPERTY(float zoom READ zoom NOTIFY zoomChanged)
 
 public:
     explicit PageCanvas(QQuickItem *parent = nullptr);
@@ -27,12 +29,17 @@ public:
     bool fastInk() const { return m_fastInk; }
     void setFastInk(bool v) { m_fastInk = v; emit fastInkChanged(); }
 
+    float zoom() const { return m_zoom; }
+    Q_INVOKABLE void resetZoom();
+    Q_INVOKABLE void refreshScreen();  // full e-ink refresh against ghosting
+
     void paint(QPainter *p) override;
 
 signals:
     void backendChanged();
     void penSeenChanged();
     void fastInkChanged();
+    void zoomChanged();
 
 protected:
     void touchEvent(QTouchEvent *e) override;
@@ -47,6 +54,10 @@ private:
     void rerenderRegion(const inkcore::RectF &r, bool repaint = true);
     void settle();  // pen idle: show grey ink through Qt, save, update buttons
     void updateGeometry();
+    void clampView();
+    void setZoom(float zoom, QPointF itemAnchor, QPointF pageAnchor);
+    void renderItemRect(QRect itemRect);
+    QRect itemRectOf(const inkcore::RectF &r) const;
     QPointF toPage(QPointF item) const;
     QPointF toScreen(float px, float py) const;
     void begin(QPointF itemPos, float pressure);
@@ -61,8 +72,9 @@ private:
     void liveSegment(float ax, float ay, float bx, float by, float widthPage);
 
     NotesBackend *m_backend = nullptr;
-    QImage m_img;  // page at scale 1, Grayscale8
-    float m_scale = 1, m_ox = 0, m_oy = 0;
+    QImage m_img;  // the view (item size, Grayscale8): page at m_scale, grey around it
+    float m_fit = 1, m_zoom = 1;  // m_scale = m_fit * m_zoom
+    float m_scale = 1, m_ox = 0, m_oy = 0;  // item = page * m_scale + (m_ox, m_oy)
     bool m_penSeen = false;
     bool m_fastInk = true;
     bool m_ignoreTouch = false;
@@ -80,6 +92,13 @@ private:
     QPointF m_cursor;            // eraser circle centre, page coordinates         // eraser of the current Erasing phase
     QString m_probe;             // distinct raw flag words seen in this touch (side button probe) // held item positions while buffering
     void startTouch(const QEventPoint &pt);
+    bool penDrawing() const;
+    bool handleGesture(QTouchEvent *e);  // true while a pinch/pan owns the touches
+    void previewGesture(float ratio, QPointF midS, QPointF midC);
+    QMap<int, QPair<QPointF, QPointF>> m_pts;  // all touch points down: start, current (item)
+    bool m_gestureOn = false;
+    int m_g1 = -1, m_g2 = -1;
+    QElapsedTimer m_previewClock;
     void classify(const QEventPoint &pt);
     Phase m_phase = Phase::Idle;
     std::shared_ptr<inkcore::Stroke> m_stroke;

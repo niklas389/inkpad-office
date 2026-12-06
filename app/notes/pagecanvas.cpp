@@ -28,9 +28,7 @@ void PageCanvas::settle() {
     QElapsedTimer t;
     t.start();
     if (!m_pendingRect.empty()) {
-        const RectF &r = m_pendingRect;
-        update(QRect((int)(m_ox + r.x0 * m_scale) - 4, (int)(m_oy + r.y0 * m_scale) - 4,
-                     (int)((r.x1 - r.x0) * m_scale) + 8, (int)((r.y1 - r.y0) * m_scale) + 8));
+        update(itemRectOf(m_pendingRect).adjusted(-4, -4, 4, 4));
     }
     m_pendingRect = RectF{};
     if (m_pendingSave && m_backend) m_backend->edited(false);
@@ -44,7 +42,11 @@ void PageCanvas::setBackend(NotesBackend *b) {
     m_backend = b;
     if (b) {
         connect(b, &NotesBackend::pageChanged, this, &PageCanvas::rerenderAll);
-        connect(b, &NotesBackend::documentChanged, this, &PageCanvas::rerenderAll);
+        connect(b, &NotesBackend::documentChanged, this, [this] {
+            m_zoom = 1;
+            emit zoomChanged();
+            rerenderAll();
+        });
         connect(b, &NotesBackend::contentChanged, this, &PageCanvas::rerenderAll);
         connect(b, &NotesBackend::selectionChanged, this, [this] { update(); });
     }
@@ -54,17 +56,54 @@ void PageCanvas::setBackend(NotesBackend *b) {
 
 void PageCanvas::geometryChange(const QRectF &n, const QRectF &o) {
     QQuickPaintedItem::geometryChange(n, o);
-    updateGeometry();
-    update();
+    if (n.size() != o.size()) rerenderAll();
 }
 
 void PageCanvas::updateGeometry() {
     Page *p = m_backend ? m_backend->page() : nullptr;
     float pw = p ? p->width : 1404, ph = p ? p->height : 1872;
     if (width() <= 0 || height() <= 0) return;
-    m_scale = std::min((float)width() / pw, (float)height() / ph);
-    m_ox = ((float)width() - pw * m_scale) / 2;
-    m_oy = 0;
+    m_fit = std::min((float)width() / pw, (float)height() / ph);
+    m_scale = m_fit * m_zoom;
+    clampView();
+}
+
+// Keep the page covering the view when zoomed, centred when it is smaller.
+void PageCanvas::clampView() {
+    Page *p = m_backend ? m_backend->page() : nullptr;
+    float pw = (p ? p->width : 1404) * m_scale, ph = (p ? p->height : 1872) * m_scale;
+    float w = (float)width(), h = (float)height();
+    m_ox = pw <= w ? (w - pw) / 2 : std::clamp(m_ox, w - pw, 0.0f);
+    m_oy = ph <= h ? 0 : std::clamp(m_oy, h - ph, 0.0f);
+    m_ox = std::round(m_ox);
+    m_oy = std::round(m_oy);
+}
+
+QRect PageCanvas::itemRectOf(const RectF &r) const {
+    return QRectF(QPointF(m_ox + r.x0 * m_scale, m_oy + r.y0 * m_scale),
+                  QPointF(m_ox + r.x1 * m_scale, m_oy + r.y1 * m_scale)).toAlignedRect();
+}
+
+void PageCanvas::setZoom(float zoom, QPointF itemAnchor, QPointF pageAnchor) {
+    m_zoom = std::clamp(zoom, 1.0f, 4.0f);
+    m_scale = m_fit * m_zoom;
+    m_ox = (float)itemAnchor.x() - (float)pageAnchor.x() * m_scale;
+    m_oy = (float)itemAnchor.y() - (float)pageAnchor.y() * m_scale;
+    clampView();
+    emit zoomChanged();
+    rerenderAll();
+}
+
+void PageCanvas::refreshScreen() {
+    if (m_pendingSave || !m_pendingRect.empty()) settle();
+    rerenderAll();
+    if (!inkbridge::available()) return;
+    // let Qt draw the repaint first, then refresh the whole panel
+    QTimer::singleShot(500, this, [] { inkbridge::full_update(); });
+}
+
+void PageCanvas::resetZoom() {
+    setZoom(1, QPointF(), QPointF());
 }
 
 QPointF PageCanvas::toPage(QPointF item) const {
@@ -75,50 +114,53 @@ QPointF PageCanvas::toScreen(float px, float py) const {
     return mapToScene(QPointF(m_ox + px * m_scale, m_oy + py * m_scale));
 }
 
-static QImage toQImage(const GrayImage &g) {
-    QImage img(g.width, g.height, QImage::Format_Grayscale8);
-    for (int y = 0; y < g.height; y++) memcpy(img.scanLine(y), &g.px[(size_t)y * g.width], (size_t)g.width);
-    return img;
-}
 
 void PageCanvas::rerenderAll() {
     m_settle.stop();
     m_pendingRect = RectF{};
     updateGeometry();
     Page *p = m_backend ? m_backend->page() : nullptr;
-    if (!p) {
+    if (!p || width() < 1 || height() < 1) {
         m_img = QImage();
         update();
         return;
     }
     QElapsedTimer t;
     t.start();
-    GrayImage g((int)p->width, (int)p->height);
-    render_page(*p, g, RectF{0, 0, p->width, p->height}, 1.0f);
-    m_img = toQImage(g);
-    qInfo() << "page rendered in" << t.elapsed() << "ms";
+    if (m_img.size() != QSize((int)width(), (int)height()))
+        m_img = QImage((int)width(), (int)height(), QImage::Format_Grayscale8);
+    renderItemRect(m_img.rect());
+    qInfo() << "page rendered in" << t.elapsed() << "ms, zoom" << m_zoom;
     update();
 }
 
-void PageCanvas::rerenderRegion(const RectF &r, bool repaint) {
+// Render the part of the view in item pixel rect `ir` into m_img: the page
+// at the current scale, a grey surround outside the page.
+void PageCanvas::renderItemRect(QRect ir) {
     Page *p = m_backend ? m_backend->page() : nullptr;
-    if (!p || m_img.isNull() || r.empty()) return;
-    int x0 = std::max(0, (int)std::floor(r.x0) - 2), y0 = std::max(0, (int)std::floor(r.y0) - 2);
-    int x1 = std::min((int)p->width, (int)std::ceil(r.x1) + 2), y1 = std::min((int)p->height, (int)std::ceil(r.y1) + 2);
-    if (x1 <= x0 || y1 <= y0) return;
-    GrayImage g(x1 - x0, y1 - y0);
-    render_page(*p, g, RectF{(float)x0, (float)y0, (float)x1, (float)y1}, 1.0f);
-    for (int y = 0; y < g.height; y++) memcpy(m_img.scanLine(y0 + y) + x0, &g.px[(size_t)y * g.width], (size_t)g.width);
-    if (!repaint) return;
-    update(QRect((int)(m_ox + x0 * m_scale) - 2, (int)(m_oy + y0 * m_scale) - 2,
-                 (int)((x1 - x0) * m_scale) + 4, (int)((y1 - y0) * m_scale) + 4));
+    ir = ir.intersected(m_img.rect());
+    if (!p || ir.isEmpty()) return;
+    for (int y = ir.top(); y <= ir.bottom(); y++) memset(m_img.scanLine(y) + ir.left(), 0xd8, (size_t)ir.width());
+    QRect pr = ir.intersected(itemRectOf(RectF{0, 0, p->width, p->height}));
+    if (pr.isEmpty()) return;
+    GrayImage g(pr.width(), pr.height());
+    RectF view{(pr.left() - m_ox) / m_scale, (pr.top() - m_oy) / m_scale,
+               (pr.right() + 1 - m_ox) / m_scale, (pr.bottom() + 1 - m_oy) / m_scale};
+    render_page(*p, g, view, m_scale);
+    for (int y = 0; y < g.height; y++)
+        memcpy(m_img.scanLine(pr.top() + y) + pr.left(), &g.px[(size_t)y * g.width], (size_t)g.width);
+}
+
+void PageCanvas::rerenderRegion(const RectF &r, bool repaint) {
+    if (m_img.isNull() || r.empty()) return;
+    QRect ir = itemRectOf(r).adjusted(-2, -2, 2, 2);
+    renderItemRect(ir);
+    if (repaint) update(ir);
 }
 
 void PageCanvas::paint(QPainter *painter) {
     if (m_img.isNull()) return;
-    painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
-    QRectF target(m_ox, m_oy, m_img.width() * m_scale, m_img.height() * m_scale);
-    painter->drawImage(target, m_img);
+    painter->drawImage(QPointF(0, 0), m_img);
     if (m_cursorVisible) {
         painter->setRenderHint(QPainter::Antialiasing, true);
         painter->setPen(QPen(Qt::black, 2));
@@ -297,17 +339,17 @@ bool PageCanvas::fastBlit(QRect sr, bool ring) {
     QRect itemScreen = QRectF(o, size()).toAlignedRect();
     sr = sr.intersected(QRect(0, 0, fb->width, fb->height)).intersected(itemScreen);
     if (sr.isEmpty()) return true;
-    const float inv = 1.0f / m_scale;
     const float rc = eraseRadius() * m_scale;
     const QPointF cc = toScreen((float)m_cursor.x(), (float)m_cursor.y());
+    const int dx = (int)std::lround(o.x()), dy = (int)std::lround(o.y());
     for (int sy = sr.top(); sy <= sr.bottom(); sy++) {
         unsigned char *row = fb->addr + (size_t)sy * fb->stride;
-        const int py = (int)((sy + 0.5f - o.y() - m_oy) * inv);
-        const bool rowIn = py >= 0 && py < m_img.height();
-        const uchar *src = rowIn ? m_img.constScanLine(py) : nullptr;
+        const int iy = sy - dy;
+        if (iy < 0 || iy >= m_img.height()) continue;
+        const uchar *src = m_img.constScanLine(iy);
         for (int sx = sr.left(); sx <= sr.right(); sx++) {
-            const int px = (int)((sx + 0.5f - o.x() - m_ox) * inv);
-            unsigned char v = (rowIn && px >= 0 && px < m_img.width()) ? src[px] : 255;
+            const int ix = sx - dx;
+            unsigned char v = (ix >= 0 && ix < m_img.width()) ? src[ix] : 255;
             if (ring) {
                 float d = std::hypot(sx + 0.5f - (float)cc.x(), sy + 0.5f - (float)cc.y());
                 if (std::fabs(d - rc) < 1.2f) v = 0;
@@ -345,9 +387,7 @@ void PageCanvas::moveCursor(QPointF pagePos, bool visible) {
         inkbridge::flush();
         return;
     }
-    QRect ir((int)(m_ox + area.x0 * m_scale) - 4, (int)(m_oy + area.y0 * m_scale) - 4,
-             (int)((area.x1 - area.x0) * m_scale) + 8, (int)((area.y1 - area.y0) * m_scale) + 8);
-    update(ir);
+    update(itemRectOf(area).adjusted(-4, -4, 4, 4));
 }
 
 // Erase along the part of the eraser path not processed yet and repaint the
@@ -443,8 +483,101 @@ void PageCanvas::classify(const QEventPoint &pt) {
     }
 }
 
+bool PageCanvas::penDrawing() const {
+    return m_trackId >= 0 && !m_ignoreTouch && m_typeKnown && m_touchPen.devtype == 2;
+}
+
+// Two-finger pinch/pan. Engages only after the fingers moved clearly (a
+// resting palm does not zoom), never while the pen draws. The new view is
+// applied when a finger lifts; meanwhile a black-and-white preview is drawn
+// through the fast path.
+bool PageCanvas::handleGesture(QTouchEvent *e) {
+    for (const QEventPoint &pt : e->points()) {
+        if (pt.state() == QEventPoint::Pressed) {
+            // movement counts from when the latest finger landed
+            for (auto &v : m_pts) v.first = v.second;
+            m_pts[pt.id()] = {pt.position(), pt.position()};
+        }
+        else if (pt.state() == QEventPoint::Updated && m_pts.contains(pt.id())) m_pts[pt.id()].second = pt.position();
+    }
+    const bool allUp = e->type() == QEvent::TouchEnd || e->type() == QEvent::TouchCancel;
+    auto ratioAndMid = [this](float &ratio, QPointF &midS, QPointF &midC) {
+        const auto a = m_pts.value(m_g1), b = m_pts.value(m_g2);
+        float ds = std::max(20.0, std::hypot(a.first.x() - b.first.x(), a.first.y() - b.first.y()));
+        float dc = std::max(20.0, std::hypot(a.second.x() - b.second.x(), a.second.y() - b.second.y()));
+        ratio = dc / ds;
+        midS = (a.first + b.first) / 2;
+        midC = (a.second + b.second) / 2;
+    };
+    if (!m_gestureOn && m_pts.size() >= 2 && !penDrawing() && !allUp) {
+        auto it = m_pts.constBegin();
+        m_g1 = it.key();
+        m_g2 = (++it).key();
+        float ratio;
+        QPointF ms, mc;
+        ratioAndMid(ratio, ms, mc);
+        if (std::fabs(ratio - 1) > 0.12f || std::hypot(mc.x() - ms.x(), mc.y() - ms.y()) > 50) {
+            m_gestureOn = true;
+            qInfo() << "pinch/pan gesture";
+            if (m_phase != Phase::Idle) cancelStroke();
+            m_held.clear();
+            m_buffering = false;
+            m_ignoreTouch = true;
+            m_previewClock.start();
+        }
+    }
+    bool consumed = m_gestureOn;
+    if (m_gestureOn) {
+        float ratio;
+        QPointF ms, mc;
+        ratioAndMid(ratio, ms, mc);
+        bool ended = allUp;
+        for (const QEventPoint &pt : e->points())
+            if ((pt.id() == m_g1 || pt.id() == m_g2) && pt.state() == QEventPoint::Released) ended = true;
+        if (ended) {
+            m_gestureOn = false;
+            setZoom(m_zoom * ratio, mc, toPage(ms));
+        } else if (m_previewClock.elapsed() > 150) {
+            previewGesture(ratio, ms, mc);
+            m_previewClock.restart();
+        }
+    }
+    for (const QEventPoint &pt : e->points())
+        if (pt.state() == QEventPoint::Released) m_pts.remove(pt.id());
+    if (allUp) m_pts.clear();
+    return consumed;
+}
+
+void PageCanvas::previewGesture(float ratio, QPointF midS, QPointF midC) {
+    const inkbridge::Framebuffer *fb = m_fastInk ? inkbridge::framebuffer() : nullptr;
+    if (!fb || m_img.isNull()) return;
+    float r = std::clamp(m_zoom * ratio, 1.0f, 4.0f) / m_zoom;
+    const QPointF o = mapToScene(QPointF(0, 0));
+    const int dx = (int)std::lround(o.x()), dy = (int)std::lround(o.y());
+    QRect sr = QRect(dx, dy, m_img.width(), m_img.height()).intersected(QRect(0, 0, fb->width, fb->height));
+    const float inv = 1.0f / r;
+    for (int sy = sr.top(); sy <= sr.bottom(); sy++) {
+        unsigned char *row = fb->addr + (size_t)sy * fb->stride;
+        const int iy = (int)std::floor(midS.y() + (sy - dy + 0.5 - midC.y()) * inv);
+        const uchar *src = iy >= 0 && iy < m_img.height() ? m_img.constScanLine(iy) : nullptr;
+        for (int sx = sr.left(); sx <= sr.right(); sx++) {
+            const int ix = (int)std::floor(midS.x() + (sx - dx + 0.5 - midC.x()) * inv);
+            row[sx] = src && ix >= 0 && ix < m_img.width() ? src[ix] : 0xd8;
+        }
+    }
+    inkbridge::mark(sr.x(), sr.y(), sr.width(), sr.height());
+    inkbridge::flush();
+}
+
 void PageCanvas::touchEvent(QTouchEvent *e) {
     e->accept();
+    if (handleGesture(e)) {
+        if (e->type() == QEvent::TouchEnd || e->type() == QEvent::TouchCancel) {
+            m_trackId = -1;
+            m_ignoreTouch = false;
+        }
+        return;
+    }
     for (const QEventPoint &pt : e->points()) {
         const bool released = pt.state() == QEventPoint::Released || e->type() == QEvent::TouchCancel;
         if (pt.id() != m_trackId) {

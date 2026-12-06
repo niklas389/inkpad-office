@@ -82,7 +82,8 @@ struct Layer {
     std::vector<StrokePtr> strokes;
 };
 
-enum class Template : uint8_t { Blank = 0, Lined = 1, Grid = 2, Dots = 3, Cornell = 4 };
+enum class Template : uint8_t { Blank = 0, Lined = 1, Grid = 2, Dots = 3, Cornell = 4, Margins = 5, Weekly = 6 };
+constexpr int kTemplateCount = 7;
 const char *template_name(Template t);
 bool template_from_name(const std::string &s, Template &out);
 

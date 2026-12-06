@@ -9,6 +9,7 @@
 extern "C" {
 void FillArea(int x, int y, int w, int h, int color);
 void DynamicUpdateBW(int x, int y, int w, int h);
+void FullUpdate(void);
 void *GetLastTouchSection(unsigned int index);
 unsigned int GetTouchContainerLength(unsigned int index);
 int ScreenWidth(void);
@@ -140,6 +141,13 @@ const Framebuffer *framebuffer() {
 }
 
 void mark(int x, int y, int w, int h) { grow(x, y, w, h); }
+
+void full_update() {
+    if (!available()) return;
+    g_x0 = g_y0 = 1 << 30;
+    g_x1 = g_y1 = -1;
+    FullUpdate();
+}
 
 void flush() {
     if (!available() || g_x1 < g_x0) return;

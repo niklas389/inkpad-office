@@ -45,7 +45,7 @@ build:
 build/moc_%.cpp: %.h | build
 	$(MOC) $(DEFS) -I$(QINC) $< -o $@
 
-build/qrc_notes.cpp: notes.qrc $(wildcard qml/*.qml) | build
+build/qrc_notes.cpp: notes.qrc $(wildcard qml/*.qml) $(wildcard icons/*.svg) | build
 	$(RCC) --no-zstd -name notes notes.qrc -o $@
 
 build/%.o: %.cpp $(wildcard *.h) | build

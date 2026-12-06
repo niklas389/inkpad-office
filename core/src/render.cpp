@@ -56,6 +56,38 @@ InkGeometry stroke_geometry(const Stroke &s) {
     return g;
 }
 
+// Minimal stroke font for template labels: glyph polylines on a 4x6 grid
+// (y down), -1,-1 separates polylines.
+static void template_text(std::vector<TemplateLine> &lines, float x, float y, float u, const char *text) {
+    struct Glyph { char c; float w; std::vector<float> pts; };
+    static const Glyph glyphs[] = {
+        {'M', 4, {0,6, 0,0, 2,3, 4,0, 4,6}},
+        {'T', 4, {0,0, 4,0, -1,-1, 2,0, 2,6}},
+        {'W', 4, {0,0, 1,6, 2,2, 3,6, 4,0}},
+        {'F', 3.5f, {3.5f,0, 0,0, 0,6, -1,-1, 0,3, 3,3}},
+        {'S', 4, {4,0.5f, 3,0, 1,0, 0,1, 0,2, 1,3, 3,3, 4,4, 4,5, 3,6, 1,6, 0,5.5f}},
+        {'N', 4, {0,6, 0,0, 4,6, 4,0}},
+        {'o', 3, {1,2, 2,2, 3,3, 3,5, 2,6, 1,6, 0,5, 0,3, 1,2}},
+        {'u', 3, {0,2, 0,5, 1,6, 2,6, 3,5, -1,-1, 3,2, 3,6}},
+        {'e', 3, {0,4, 3,4, 3,3, 2,2, 1,2, 0,3, 0,5, 1,6, 3,6}},
+        {'h', 3, {0,0, 0,6, -1,-1, 0,3, 1,2, 2,2, 3,3, 3,6}},
+        {'r', 3, {0,2, 0,6, -1,-1, 0,3, 1,2, 3,2}},
+        {'a', 3, {0,2, 2,2, 3,3, 3,6, -1,-1, 3,4, 1,4, 0,5, 1,6, 3,6}},
+        {'t', 3, {1,0, 1,5, 2,6, 3,6, -1,-1, 0,2, 3,2}},
+        {'s', 3, {3,2, 1,2, 0,3, 1,4, 2,4, 3,5, 2,6, 0,6}},
+    };
+    for (const char *c = text; *c; c++) {
+        const Glyph *gl = nullptr;
+        for (const Glyph &g : glyphs) if (g.c == *c) gl = &g;
+        if (!gl) { x += 3 * u; continue; }
+        for (size_t i = 0; i + 3 < gl->pts.size(); i += 2) {
+            if (gl->pts[i] < 0 || gl->pts[i + 2] < 0) continue;
+            lines.push_back({x + gl->pts[i] * u, y + gl->pts[i + 1] * u, x + gl->pts[i + 2] * u, y + gl->pts[i + 3] * u, u * 0.35f, 90});
+        }
+        x += (gl->w + 1.5f) * u;
+    }
+}
+
 void template_geometry(const Page &p, std::vector<TemplateLine> &lines, std::vector<TemplateDot> &dots) {
     const float sp = p.tmpl_spacing > 4 ? p.tmpl_spacing : 60;
     const uint8_t g = 190;
@@ -80,6 +112,32 @@ void template_geometry(const Page &p, std::vector<TemplateLine> &lines, std::vec
         lines.push_back({cue, top - sp, cue, summary, 2, 150});
         lines.push_back({0, summary, p.width, summary, 2, 150});
         lines.push_back({0, top - sp, p.width, top - sp, 2, 150});
+        break;
+    }
+    case Template::Margins: {
+        // lined, with a margin column on the left and on the right
+        const float m = sp * 2;
+        for (float y = top; y < p.height - sp * 0.5f; y += sp) lines.push_back({0, y, p.width, y, 1.5f, g});
+        lines.push_back({m, 0, m, p.height, 1.5f, 150});
+        lines.push_back({p.width - m, 0, p.width - m, p.height, 1.5f, 150});
+        break;
+    }
+    case Template::Weekly: {
+        // header strip for the date, then 2 columns x 4 rows: Mo..Su + Notes,
+        // each box with a small label and faint writing lines
+        static const char *names[8] = {"Mo", "Tu", "We", "Th", "Fr", "Sa", "Su", "Notes"};
+        const float m = sp * 0.5f, head = sp * 1.5f;
+        const float bw = (p.width - 2 * m) / 2, bh = (p.height - head - m) / 4;
+        lines.push_back({m, head, p.width - m, head, 2, 120});
+        for (int i = 0; i < 8; i++) {
+            float x0 = m + (i < 4 ? 0 : bw), y0 = head + (i % 4) * bh;
+            if (i >= 4) y0 = head + (i - 4) * bh;
+            float x1 = x0 + bw, y1 = y0 + bh;
+            lines.push_back({x0, y1, x1, y1, 2, 120});
+            if (i < 4) lines.push_back({x1, y0, x1, y1, 2, 120});
+            for (float y = y0 + sp * 1.5f; y < y1 - sp * 0.4f; y += sp) lines.push_back({x0 + m * 0.5f, y, x1 - m * 0.5f, y, 1, 210});
+            template_text(lines, x0 + m * 0.6f, y0 + sp * 0.3f, sp * 0.11f, names[i]);
+        }
         break;
     }
     }

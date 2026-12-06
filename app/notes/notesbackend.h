@@ -17,6 +17,7 @@ class NotesBackend : public QObject {
     Q_PROPERTY(int pageIndex READ pageIndex NOTIFY pageChanged)
     Q_PROPERTY(int pageCount READ pageCount NOTIFY pageChanged)
     Q_PROPERTY(QString templateName READ templateName NOTIFY pageChanged)
+    Q_PROPERTY(int templateSpacing READ templateSpacing NOTIFY pageChanged)  // 0 small, 1 medium, 2 large
     Q_PROPERTY(QString tool READ tool WRITE setTool NOTIFY toolChanged)
     Q_PROPERTY(QString mode READ mode WRITE setMode NOTIFY toolChanged)
     Q_PROPERTY(int sizeIndex READ sizeIndex WRITE setSizeIndex NOTIFY toolChanged)
@@ -36,6 +37,7 @@ public:
     int pageIndex() const { return (int)m_page; }
     int pageCount() const;
     QString templateName() const;
+    int templateSpacing() const;
     QString tool() const { return m_tool; }
     QString mode() const { return m_mode; }
     // eraser used by the pen side button: the one last picked in the toolbar
@@ -64,6 +66,7 @@ public:
     Q_INVOKABLE void addPage();
     Q_INVOKABLE void deletePage();
     Q_INVOKABLE void cycleTemplate();
+    Q_INVOKABLE void setTemplate(const QString &name, int spacingIndex);
     Q_INVOKABLE void undo();
     Q_INVOKABLE void redo();
     Q_INVOKABLE void deleteSelection();

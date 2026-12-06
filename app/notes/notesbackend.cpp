@@ -1,5 +1,7 @@
 #include "notesbackend.h"
 
+#include <algorithm>
+
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -218,9 +220,27 @@ void NotesBackend::deletePage() {
     emit pageChanged();
     emit historyChanged();
 }
+static const float kSpacings[3] = {45, 60, 80};
+
+int NotesBackend::templateSpacing() const {
+    if (!m_nb) return 1;
+    float sp = m_nb->pages[m_page].tmpl_spacing;
+    return sp < 52 ? 0 : sp < 70 ? 1 : 2;
+}
+
+void NotesBackend::setTemplate(const QString &name, int spacingIndex) {
+    if (!m_ed) return;
+    Template t;
+    if (!template_from_name(name.toStdString(), t)) return;
+    m_ed->set_template(m_page, t, kSpacings[std::clamp(spacingIndex, 0, 2)]);
+    save();
+    emit pageChanged();
+    emit historyChanged();
+}
+
 void NotesBackend::cycleTemplate() {
     if (!m_ed) return;
-    Template t = Template(((int)m_nb->pages[m_page].tmpl + 1) % 5);
+    Template t = Template(((int)m_nb->pages[m_page].tmpl + 1) % kTemplateCount);
     m_ed->set_template(m_page, t, 0);
     save();
     emit pageChanged();

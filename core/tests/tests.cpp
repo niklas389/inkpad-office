@@ -231,6 +231,18 @@ static void test_render_and_export() {
     CHECK(png.compare(1, 3, "PNG") == 0);
 }
 
+static void test_templates() {
+    for (int i = 0; i < kTemplateCount; i++) {
+        Template t;
+        CHECK(template_from_name(template_name(Template(i)), t) && t == Template(i));
+        Page p = new_page(Template(i));
+        std::vector<TemplateLine> lines;
+        std::vector<TemplateDot> dots;
+        template_geometry(p, lines, dots);
+        CHECK((Template(i) == Template::Blank) == (lines.empty() && dots.empty()));
+    }
+}
+
 static void test_undo_group() {
     Notebook nb = new_notebook("g");
     Editor ed(nb);
@@ -262,6 +274,7 @@ int main() {
     test_undo_redo();
     test_erasers();
     test_undo_group();
+    test_templates();
     test_lasso_transform_paste();
     test_pages_layers();
     test_render_and_export();
