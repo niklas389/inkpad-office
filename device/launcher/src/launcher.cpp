@@ -39,11 +39,13 @@ const Builtin kBuiltins[] = {
 
 // Default categories (PocketBook-style); used until the config has "categories".
 const QList<QPair<QString, QStringList>> kDefaultCategories = {
-    {"Reading",      {"koreader", "pb.library", "pb.dictionary", "pb.audiobooks"}},
-    {"Productivity", {"planner", "notes", "pb.notes", "pb.calendar", "pb.calc"}},
-    {"Media",        {"pb.gallery", "pb.music", "pb.browser"}},
-    {"Games",        {"pb.chess", "pb.sudoku"}},
-    {"System",       {"pb.settings"}},
+    {"Reading",      {"koreader", "pb.library", "pb.dictionary", "pb.audiobooks", "pb.rssnews",
+                      "pb.overdrive", "pb.onleihe"}},
+    {"Productivity", {"planner", "notes", "pb.notes", "pb.enotes", "pb.calendar", "pb.calc"}},
+    {"Media",        {"pb.gallery", "pb.music", "pb.browser", "pb.scribble", "pb.digital_frame",
+                      "pb.painter"}},
+    {"Games",        {"pb.chess", "pb.sudoku", "pb.klondike", "pb.snake"}},
+    {"System",       {"pb.settings", "pb.cloud", "pb.dropbox", "pb.sendtopb"}},
 };
 const QString kOther = QStringLiteral("Other");
 
@@ -111,6 +113,40 @@ QString partialMd5(const QString &path)
     return QString::fromLatin1(md5.result().toHex());
 }
 
+// apps_db.json conditional values: {"device": {...}, "partner": {...}, ...}. Unknown
+// facts take the value a PocketBook-branded InkPad One (model 1030) would have.
+QJsonValue resolveDbValue(const QJsonValue &v, const QHash<QString, QString> &facts, int depth = 0)
+{
+    if (!v.isObject() || depth > 8)
+        return v;
+    const QJsonObject o = v.toObject();
+    for (auto it = o.begin(); it != o.end(); ++it) {
+        if (it.key().startsWith('_'))
+            continue;
+        if (it.key() == QLatin1String("globalcfg")) {   // {"key": {"value": x, "default": y}}
+            const QJsonObject g = it.value().toObject();
+            if (!g.isEmpty())
+                return resolveDbValue(g.begin().value().toObject().value("default"), facts, depth + 1);
+            continue;
+        }
+        const QJsonObject choices = it.value().toObject();
+        const QString fact = facts.value(it.key());
+        const QJsonValue pick = choices.contains(fact) ? choices.value(fact) : choices.value("all");
+        return resolveDbValue(pick, facts, depth + 1);
+    }
+    return {};
+}
+
+// "@Key" titles from /ebrmain/language/<lang>.txt ("@Key=Value", values may point to
+// another @Key).
+QString translate(const QString &key, const QHash<QString, QString> &lang)
+{
+    QString v = key;
+    for (int i = 0; i < 4 && v.startsWith('@') && lang.contains(v); ++i)
+        v = lang.value(v);
+    return v.startsWith('@') ? v.mid(1).replace('_', ' ') : v;
+}
+
 } // namespace
 
 Launcher::Launcher(QString configPath, QString root, QObject *parent)
@@ -125,6 +161,55 @@ void Launcher::discoverApps()
     m_apps.clear();
     for (const auto &b : kBuiltins)
         m_apps.insert(b.id, {{"id", b.id}, {"title", b.title}, {"path", b.path}, {"theme", b.icon}, {"res", b.res}});
+
+    // Other stock apps from the system's app list (games, RSS News, Photo Frame, ...),
+    // if their program exists and the list shows them on this device.
+    {
+        QFile db(dev(QStringLiteral("/ebrmain/config/desktop/apps_db.json")));
+        QHash<QString, QString> lang;
+        QFile lf(dev(QStringLiteral("/ebrmain/language/en.txt")));
+        if (lf.open(QIODevice::ReadOnly)) {
+            for (const QByteArray &line : lf.readAll().split('\n')) {
+                const int eq = line.indexOf('=');
+                if (line.startsWith('@') && eq > 1)
+                    lang.insert(QString::fromUtf8(line.left(eq)), QString::fromUtf8(line.mid(eq + 1)).trimmed());
+            }
+        }
+        const QHash<QString, QString> facts{{"device", "1030"}, {"partner", "pocketbook"},
+                                            {"has_audio", "true"}, {"has_cloud", "true"},
+                                            {"language", "en"}, {"localization", "WW"}};
+        if (db.open(QIODevice::ReadOnly)) {
+            const QJsonObject apps = QJsonDocument::fromJson(db.readAll()).object().value("applications").toObject();
+            for (auto it = apps.begin(); it != apps.end(); ++it) {
+                if (!it.value().isObject())
+                    continue;
+                const QJsonObject a = it.value().toObject();
+                const QString path = resolveDbValue(a.value("path"), facts).toString();
+                const QString visible = resolveDbValue(a.value("visible"), facts).toString("1");
+                if (path.isEmpty() || visible == QLatin1String("0") || !QFileInfo::exists(dev(path)))
+                    continue;
+                bool known = false;
+                for (const auto &e : std::as_const(m_apps))
+                    known |= e.value("path").toString() == path;
+                if (known)
+                    continue;
+                QString key = it.key();
+                if (key.startsWith(QLatin1String("PB_")))
+                    key = key.mid(3);
+                const QString id = QStringLiteral("pb.") + key.toLower();
+                QVariantMap e{{"id", id},
+                              {"title", translate(resolveDbValue(a.value("title"), facts).toString(), lang)},
+                              {"path", path},
+                              {"theme", resolveDbValue(a.value("icon"), facts).toString()}};
+                const QJsonValue param = resolveDbValue(a.value("param"), facts);
+                if (param.isString() && !param.toString().isEmpty())
+                    e.insert("args", QStringList{param.toString()});
+                else if (param.isArray())
+                    e.insert("args", toStringList(param, {}));
+                m_apps.insert(id, e);
+            }
+        }
+    }
 
     // Every executable entry in /mnt/ext1/applications (files and symlinks; KOReader's
     // folder is skipped because its launcher is koreader.app).
