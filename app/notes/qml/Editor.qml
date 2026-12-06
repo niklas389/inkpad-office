@@ -18,7 +18,6 @@ Item {
         Row {
             anchors { left: parent.left; leftMargin: 10; verticalCenter: parent.verticalCenter }
             spacing: 8
-            Btn { icon: "home"; onClicked: notes.goHome() }
             Btn { icon: "library"; onClicked: notes.closeNotebook() }
             Btn { icon: "undo"; enabledLook: notes.canUndo; onClicked: notes.undo() }
             Btn { icon: "redo"; enabledLook: notes.canRedo; onClicked: notes.redo() }

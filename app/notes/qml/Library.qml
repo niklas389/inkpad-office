@@ -13,7 +13,7 @@ Item {
         Row {
             anchors { left: parent.left; leftMargin: 16; verticalCenter: parent.verticalCenter }
             spacing: 12
-            Btn { icon: "home"; onClicked: notes.goHome() }
+            Btn { icon: "home"; visible: notes.currentFolder === ""; onClicked: notes.goHome() }
             Btn { icon: "prev"; visible: notes.currentFolder !== ""; onClicked: notes.upFolder() }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
