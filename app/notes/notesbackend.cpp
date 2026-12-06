@@ -159,6 +159,7 @@ void NotesBackend::setTool(const QString &t) {
 void NotesBackend::setMode(const QString &m) {
     qInfo() << "mode" << m;
     m_mode = m;
+    if (m == QLatin1String("erase") || m == QLatin1String("eraseArea")) m_lastEraser = m;
     if (m != QLatin1String("lasso")) clearSelection();
     emit toolChanged();
 }

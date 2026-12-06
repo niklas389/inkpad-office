@@ -38,6 +38,8 @@ public:
     QString templateName() const;
     QString tool() const { return m_tool; }
     QString mode() const { return m_mode; }
+    // eraser used by the pen side button: the one last picked in the toolbar
+    QString lastEraser() const { return m_lastEraser; }
     int sizeIndex() const { return m_size; }
     bool canUndo() const { return m_ed && m_ed->can_undo(); }
     bool canRedo() const { return m_ed && m_ed->can_redo(); }
@@ -105,6 +107,7 @@ private:
     size_t m_page = 0;
     QString m_tool = QStringLiteral("ballpoint");
     QString m_mode = QStringLiteral("draw");
+    QString m_lastEraser = QStringLiteral("eraseArea");
     int m_size = 1;
     inkcore::Selection m_sel;
     std::vector<inkcore::StrokePtr> m_clip;

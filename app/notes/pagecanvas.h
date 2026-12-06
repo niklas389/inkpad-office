@@ -66,6 +66,8 @@ private:
     int m_trackId = -1;          // Qt touch point being followed, -1 if none
     bool m_buffering = false;    // pen in use, type of this touch not known yet: hold points
     std::vector<QPointF> m_held;
+    QString m_forceMode;         // mode for this touch set by the pen side button
+    QString m_eraseKind;         // eraser of the current Erasing phase
     QString m_probe;             // distinct raw flag words seen in this touch (side button probe) // held item positions while buffering
     void startTouch(const QEventPoint &pt);
     void classify(const QEventPoint &pt);

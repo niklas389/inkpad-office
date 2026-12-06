@@ -141,7 +141,7 @@ void PageCanvas::begin(QPointF itemPos, float pressure) {
     if (!m_backend || !m_backend->editor()) return;
     m_settle.stop();  // keep deferring while the user keeps writing
     QPointF pp = toPage(itemPos);
-    const QString mode = m_backend->mode();
+    const QString mode = m_forceMode.isEmpty() ? m_backend->mode() : m_forceMode;
     m_path.clear();
     m_clock.start();
     if (mode == QLatin1String("draw")) {
@@ -158,6 +158,7 @@ void PageCanvas::begin(QPointF itemPos, float pressure) {
         if (m_stroke->tool != Tool::Highlighter) liveSegment(s.x, s.y, s.x, s.y, m_stroke->width);
     } else if (mode == QLatin1String("erase") || mode == QLatin1String("eraseArea")) {
         m_phase = Phase::Erasing;
+        m_eraseKind = mode;
         m_path.push_back({(float)pp.x(), (float)pp.y()});
     } else if (mode == QLatin1String("lasso")) {
         if (m_backend->hasSelection()) {
@@ -244,10 +245,10 @@ void PageCanvas::end() {
         break;
     }
     case Phase::Erasing: {
-        float radius = (m_backend->mode() == QLatin1String("erase") ? 8.0f : 14.0f) * (1 + m_backend->sizeIndex());
+        float radius = (m_eraseKind == QLatin1String("erase") ? 8.0f : 14.0f) * (1 + m_backend->sizeIndex());
         RectF before;
         for (const PointF &p : m_path) before.add(p.x, p.y, radius + 40);
-        int n = m_backend->mode() == QLatin1String("erase") ? ed->erase_strokes(page, layer, m_path, radius)
+        int n = m_eraseKind == QLatin1String("erase") ? ed->erase_strokes(page, layer, m_path, radius)
                                                             : ed->erase_area(page, layer, m_path, radius);
         if (n) m_backend->edited();
         else rerenderRegion(before);  // remove eraser feedback line
@@ -291,6 +292,7 @@ void PageCanvas::startTouch(const QEventPoint &pt) {
     m_ignoreTouch = false;
     m_held.clear();
     m_probe.clear();
+    m_forceMode.clear();
     m_buffering = inkbridge::available();
     if (m_backend) qInfo() << "touch begin" << m_backend->mode() << pt.position() << (m_buffering ? "held" : "");
     classify(pt);
@@ -314,6 +316,11 @@ void PageCanvas::classify(const QEventPoint &pt) {
         if (!m_penSeen) {
             m_penSeen = true;
             emit penSeenChanged();
+        }
+        // side button (flags bit 0x20000, seen in the v6 log) held at pen-down: erase
+        if ((info.flags & 0x20000) && m_buffering) {
+            m_forceMode = m_backend ? m_backend->lastEraser() : QStringLiteral("eraseArea");
+            qInfo() << "side button: erasing with" << m_forceMode;
         }
         if (m_buffering) {
             // replay what was held back
