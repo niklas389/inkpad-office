@@ -23,7 +23,7 @@ Files on the device (`applications/inkpad-planner/`): `config.ini`, `cache/proto
 ## Use
 
 - Day / Week / Month switch the view; ◀ ▶ move by one period; Today jumps back.
-- Month: tap a day to open it. Week: tap a day header to open the day.
+- Month: tap an event for details, anywhere else in a day to open that day. Week: tap a day header to open the day.
 - Tap an event for details. ⟳ updates calendar and tasks now. ✕ closes the app.
 - Tasks: one button per list. Tap the box to complete a task; tap the text to edit,
   set a due date or delete it. "Show done" lists completed tasks too.

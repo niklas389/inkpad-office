@@ -15,6 +15,7 @@
 #include <QMutex>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QMouseEvent>
 #include <QQuickWindow>
 #include <QScreen>
 #include <QTimer>
@@ -114,6 +115,17 @@ int main(int argc, char *argv[])
         auto *win = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
         QTimer::singleShot(0, &tasks, &TaskStore::sync);
         QTimer::singleShot(0, &calendar, &CalendarStore::refresh);
+        // PLANNER_TAP=x,y taps once before the screenshot.
+        const QStringList tap = qEnvironmentVariable("PLANNER_TAP").split(QLatin1Char(','));
+        if (tap.size() == 2) {
+            QTimer::singleShot(2000, &app, [win, tap] {
+                const QPointF pt(tap[0].toDouble(), tap[1].toDouble());
+                QMouseEvent press(QEvent::MouseButtonPress, pt, win->mapToGlobal(pt), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                QMouseEvent release(QEvent::MouseButtonRelease, pt, win->mapToGlobal(pt), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+                QCoreApplication::sendEvent(win, &press);
+                QCoreApplication::sendEvent(win, &release);
+            });
+        }
         QTimer::singleShot(3000, &app, [win] {
             win->grabWindow().save(qEnvironmentVariable("PLANNER_SCREENSHOT"));
             QCoreApplication::quit();

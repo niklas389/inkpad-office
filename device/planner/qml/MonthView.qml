@@ -65,10 +65,12 @@ Item {
                     text: "☐ " + month.taskCounts[index]
                 }
                 Column {
+                    id: evCol
                     x: 8; y: 62; width: parent.width - 16
                     Repeater {
                         model: cell.dayEvents.slice(0, month.maxLines)
                         Text {
+                            property var ev: modelData
                             width: parent.width
                             elide: Text.ElideRight
                             font.pixelSize: 26
@@ -83,7 +85,14 @@ Item {
                         text: root.t("+%1 more").arg(cell.dayEvents.length - month.maxLines)
                     }
                 }
-                TapHandler { onTapped: root.openDay(cell.day) }
+                // Tap on an event line: event popup. Elsewhere in the cell: day view.
+                TapHandler {
+                    onTapped: (ev) => {
+                        const hit = evCol.childAt(ev.position.x - evCol.x, ev.position.y - evCol.y);
+                        if (hit && hit.ev) root.selected = hit.ev;
+                        else root.openDay(cell.day);
+                    }
+                }
             }
         }
     }
