@@ -24,7 +24,7 @@ Files on the device (`applications/inkpad-planner/`): `config.ini`, `cache/proto
 
 - Day / Week / Month switch the view; ◀ ▶ move by one period; Today jumps back.
 - Month: tap an event for details, anywhere else in a day to open that day. Week: tap a day header to open the day.
-- Tap an event for details. ⟳ updates calendar and tasks now. ✕ closes the app.
+- Tap an event for details. ⟳ updates calendar and tasks now. The house (top left) returns to the home screen.
 - Tasks: one button per list. Tap the box to complete a task; tap the text to edit,
   set a due date or delete it. "Show done" lists completed tasks too.
 - The day view lists the tasks due that day (today: overdue ones as well); the month

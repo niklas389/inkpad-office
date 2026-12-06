@@ -117,6 +117,8 @@ Window {
             width: parent.width; height: 92
             Row {
                 spacing: 12
+                // Back to the home screen, like the PocketBook apps (house, top left).
+                Btn { icon: "home"; minWidth: 92; onClicked: Qt.quit() }
                 Btn { text: root.t("Day"); checked: root.view === "day"; onClicked: root.view = "day" }
                 Btn { text: root.t("Week"); checked: root.view === "week"; onClicked: root.view = "week" }
                 Btn { text: root.t("Month"); checked: root.view === "month"; onClicked: root.view = "month" }
@@ -131,7 +133,6 @@ Window {
                 Btn { text: "⟳"; minWidth: 92; onClicked: root.refreshAll() }
                 Btn { text: "⚙"; minWidth: 92; checked: root.view === "settings"
                       onClicked: root.view = root.view === "settings" ? settings.defaultView : "settings" }
-                Btn { text: "✕"; minWidth: 92; onClicked: Qt.quit() }
             }
         }
         Text {
