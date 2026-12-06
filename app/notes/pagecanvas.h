@@ -53,6 +53,9 @@ private:
     void move(QPointF itemPos, float pressure);
     void end();
     void cancelStroke();
+    void eraseStep();
+    float eraseRadius() const;
+    void moveCursor(QPointF pagePos, bool visible = true);
     void liveSegment(float ax, float ay, float bx, float by, float widthPage);
 
     NotesBackend *m_backend = nullptr;
@@ -67,7 +70,12 @@ private:
     bool m_buffering = false;    // pen in use, type of this touch not known yet: hold points
     std::vector<QPointF> m_held;
     QString m_forceMode;         // mode for this touch set by the pen side button
-    QString m_eraseKind;         // eraser of the current Erasing phase
+    QString m_eraseKind;
+    size_t m_eraseFrom = 0;      // first path point not yet erased along
+    QElapsedTimer m_eraseClock;
+    int m_eraseIntervalMs = qEnvironmentVariableIntValue("INKNOTES_ERASE_MS") > 0 ? qEnvironmentVariableIntValue("INKNOTES_ERASE_MS") : 60;
+    bool m_cursorVisible = false;
+    QPointF m_cursor;            // eraser circle centre, page coordinates         // eraser of the current Erasing phase
     QString m_probe;             // distinct raw flag words seen in this touch (side button probe) // held item positions while buffering
     void startTouch(const QEventPoint &pt);
     void classify(const QEventPoint &pt);

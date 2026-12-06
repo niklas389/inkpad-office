@@ -89,6 +89,14 @@ void Editor::push(Command c) {
 }
 
 void Editor::commit_page(size_t page, Page before, bool manifest_changed) {
+    if (manifest_changed) manifest_dirty_ = true;
+    if (group_open_ && group_has_cmd_ && pos_ > 0 && pos_ == history_.size() && !history_[pos_ - 1].whole_notebook &&
+        history_[pos_ - 1].page == page) {
+        history_[pos_ - 1].after = nb_.pages[page];
+        dirty_pages_.insert(nb_.pages[page].id);
+        return;
+    }
+    if (group_open_) group_has_cmd_ = true;
     Command c;
     c.page = page;
     c.before = std::move(before);

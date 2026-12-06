@@ -16,6 +16,7 @@
 #include <QQuickItem>
 #include <QPointingDevice>
 #include <QTest>
+#include <QThread>
 #include <csignal>
 #include <cstring>
 #include <dlfcn.h>
@@ -197,8 +198,21 @@ int main(int argc, char *argv[]) {
                 for (int i = 0; i <= 40; i++) z << QPointF(200 + i * 20, y0 + (i % 2 ? 60 : 0));
                 stroke(z);
             }
+            const auto nStrokes = [&backend] { return (int)backend.page()->layers[0].strokes.size(); };
+            const int n0 = nStrokes();
             backend.setMode(QStringLiteral("eraseArea"));
-            stroke({QPointF(600, 1150), QPointF(600, 1450)});
+            {
+                QList<QPointF> ez;  // slow eraser drag: several live erase steps
+                for (int i = 0; i <= 30; i++) ez << QPointF(600, 1150 + i * 10);
+                send(QEvent::MouseButtonPress, ez.first());
+                for (const QPointF &p : ez) { send(QEvent::MouseMove, p); QThread::msleep(15); }
+                send(QEvent::MouseButtonRelease, ez.last());
+            }
+            const int n1 = nStrokes();
+            backend.undo();
+            const int n2 = nStrokes();
+            backend.redo();
+            qInfo() << "selftest: erase strokes" << n0 << "->" << n1 << ", one undo ->" << n2 << ", redo ->" << nStrokes();
             backend.setMode(QStringLiteral("lasso"));
             stroke({QPointF(150, 1300), QPointF(1250, 1300), QPointF(1250, 1450), QPointF(150, 1450), QPointF(150, 1300)});
             qInfo() << "selftest: selection" << backend.hasSelection();

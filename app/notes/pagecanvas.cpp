@@ -119,6 +119,13 @@ void PageCanvas::paint(QPainter *painter) {
     painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
     QRectF target(m_ox, m_oy, m_img.width() * m_scale, m_img.height() * m_scale);
     painter->drawImage(target, m_img);
+    if (m_cursorVisible) {
+        painter->setRenderHint(QPainter::Antialiasing, true);
+        painter->setPen(QPen(Qt::black, 2));
+        painter->setBrush(Qt::NoBrush);
+        float r = eraseRadius() * m_scale;
+        painter->drawEllipse(QPointF(m_ox + m_cursor.x() * m_scale, m_oy + m_cursor.y() * m_scale), r, r);
+    }
     if (m_backend && m_backend->hasSelection() && m_backend->editor()) {
         RectF b = m_backend->editor()->selection_bounds(m_backend->selection());
         QPen pen(Qt::black, 2, Qt::DashLine);
@@ -160,6 +167,11 @@ void PageCanvas::begin(QPointF itemPos, float pressure) {
         m_phase = Phase::Erasing;
         m_eraseKind = mode;
         m_path.push_back({(float)pp.x(), (float)pp.y()});
+        m_eraseFrom = 0;
+        m_eraseClock.start();
+        m_backend->editor()->begin_group();  // the whole gesture is one undo step
+        moveCursor(pp);
+        eraseStep();
     } else if (mode == QLatin1String("lasso")) {
         if (m_backend->hasSelection()) {
             RectF b = m_backend->editor()->selection_bounds(m_backend->selection());
@@ -195,10 +207,11 @@ void PageCanvas::move(QPointF itemPos, float pressure) {
         break;
     }
     case Phase::Erasing: {
-        const PointF &last = m_path.back();
         m_path.push_back({(float)pp.x(), (float)pp.y()});
-        // feedback: thin line along the eraser path
-        liveSegment(last.x, last.y, (float)pp.x(), (float)pp.y(), 1.5f / m_scale);
+        moveCursor(pp);
+        // erase while moving, like Samsung Notes; throttled because every
+        // step repaints through Qt
+        if (m_eraseClock.elapsed() >= m_eraseIntervalMs) eraseStep();
         break;
     }
     case Phase::Lasso: {
@@ -245,13 +258,9 @@ void PageCanvas::end() {
         break;
     }
     case Phase::Erasing: {
-        float radius = (m_eraseKind == QLatin1String("erase") ? 8.0f : 14.0f) * (1 + m_backend->sizeIndex());
-        RectF before;
-        for (const PointF &p : m_path) before.add(p.x, p.y, radius + 40);
-        int n = m_eraseKind == QLatin1String("erase") ? ed->erase_strokes(page, layer, m_path, radius)
-                                                            : ed->erase_area(page, layer, m_path, radius);
-        if (n) m_backend->edited();
-        else rerenderRegion(before);  // remove eraser feedback line
+        eraseStep();
+        ed->end_group();
+        moveCursor(QPointF(), false);
         break;
     }
     case Phase::Lasso: {
@@ -276,6 +285,47 @@ void PageCanvas::end() {
     m_path.clear();
     m_phase = Phase::Idle;
     if (m_pendingSave || !m_pendingRect.empty()) m_settle.start();
+}
+
+float PageCanvas::eraseRadius() const {
+    return (m_eraseKind == QLatin1String("erase") ? 8.0f : 14.0f) * (1 + (m_backend ? m_backend->sizeIndex() : 1));
+}
+
+// Circle around the pen tip while erasing, painted by Qt in paint().
+void PageCanvas::moveCursor(QPointF pagePos, bool visible) {
+    auto rectOf = [this](QPointF c) {
+        float r = eraseRadius() * m_scale + 4;
+        QPointF sc(m_ox + c.x() * m_scale, m_oy + c.y() * m_scale);
+        return QRectF(sc.x() - r, sc.y() - r, 2 * r, 2 * r).toAlignedRect();
+    };
+    if (m_cursorVisible) update(rectOf(m_cursor));
+    m_cursorVisible = visible;
+    m_cursor = pagePos;
+    if (visible) update(rectOf(m_cursor));
+}
+
+// Erase along the part of the eraser path not processed yet and repaint the
+// area of the strokes that changed.
+void PageCanvas::eraseStep() {
+    m_eraseClock.restart();
+    Editor *ed = m_backend ? m_backend->editor() : nullptr;
+    if (!ed || m_path.empty() || m_eraseFrom >= m_path.size()) return;
+    size_t page = (size_t)m_backend->pageIndex(), layer = m_backend->layer();
+    std::vector<PointF> seg(m_path.begin() + (long)(m_eraseFrom ? m_eraseFrom - 1 : 0), m_path.end());
+    m_eraseFrom = m_path.size();
+    const auto &strokes = m_backend->page()->layers[layer].strokes;
+    std::vector<StrokePtr> before = strokes;
+    float radius = eraseRadius();
+    int n = m_eraseKind == QLatin1String("erase") ? ed->erase_strokes(page, layer, seg, radius)
+                                                  : ed->erase_area(page, layer, seg, radius);
+    if (!n) return;
+    // strokes that are gone (erased, or replaced by pieces inside their old bounds)
+    const auto &after = m_backend->page()->layers[layer].strokes;
+    RectF changed;
+    for (const StrokePtr &sp : before)
+        if (std::find(after.begin(), after.end(), sp) == after.end()) changed.add(sp->bounds());
+    rerenderRegion(changed);
+    m_pendingSave = true;
 }
 
 // Touch handling. Qt reports pen, fingers and palm alike as touch points
@@ -389,6 +439,10 @@ void PageCanvas::touchEvent(QTouchEvent *e) {
 void PageCanvas::cancelStroke() {
     if (m_phase == Phase::Idle) return;
     qInfo() << "touch rejected as palm after start";
+    if (m_phase == Phase::Erasing && m_backend && m_backend->editor()) {
+        m_backend->editor()->end_group();
+        moveCursor(QPointF(), false);
+    }
     m_stroke.reset();
     m_path.clear();
     m_phase = Phase::Idle;

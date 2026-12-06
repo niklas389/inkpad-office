@@ -64,6 +64,11 @@ public:
     bool can_redo() const { return pos_ < history_.size(); }
     bool undo();
     bool redo();
+    // Group page edits into one undo step (e.g. a live eraser gesture that
+    // erases piece by piece): consecutive edits of the same page between
+    // begin_group() and end_group() merge into one command.
+    void begin_group() { group_open_ = true; group_has_cmd_ = false; }
+    void end_group() { group_open_ = false; }
 
     // dirty tracking for saving: ids of pages whose strokes changed, and
     // whether the manifest (page list, templates, layers) changed.
@@ -89,6 +94,7 @@ private:
     size_t pos_ = 0;
     std::set<std::string> dirty_pages_;
     bool manifest_dirty_ = false;
+    bool group_open_ = false, group_has_cmd_ = false;
 };
 
 }  // namespace inkcore

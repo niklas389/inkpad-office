@@ -231,11 +231,37 @@ static void test_render_and_export() {
     CHECK(png.compare(1, 3, "PNG") == 0);
 }
 
+static void test_undo_group() {
+    Notebook nb = new_notebook("g");
+    Editor ed(nb);
+    ed.add_stroke(0, 0, line(0, 100, 400, 100));
+    ed.add_stroke(0, 0, line(0, 300, 400, 300));
+    ed.add_stroke(0, 0, line(0, 500, 400, 500));
+    // a live eraser gesture erases in three pieces: one undo step
+    ed.begin_group();
+    CHECK(ed.erase_strokes(0, 0, {{100, 50}, {100, 150}}, 5) == 1);
+    CHECK(ed.erase_strokes(0, 0, {{100, 150}, {100, 350}}, 5) == 1);
+    CHECK(ed.erase_strokes(0, 0, {{100, 350}, {100, 380}}, 5) == 0);
+    ed.end_group();
+    CHECK(nb.pages[0].layers[0].strokes.size() == 1);
+    CHECK(ed.undo());
+    CHECK(nb.pages[0].layers[0].strokes.size() == 3);
+    CHECK(ed.undo());  // the third add_stroke
+    CHECK(nb.pages[0].layers[0].strokes.size() == 2);
+    CHECK(ed.redo() && ed.redo());
+    CHECK(nb.pages[0].layers[0].strokes.size() == 1);
+    // after the group, edits are separate steps again
+    CHECK(ed.erase_strokes(0, 0, {{100, 450}, {100, 550}}, 5) == 1);
+    CHECK(ed.undo());
+    CHECK(nb.pages[0].layers[0].strokes.size() == 1);
+}
+
 int main() {
     test_json();
     test_storage_roundtrip();
     test_undo_redo();
     test_erasers();
+    test_undo_group();
     test_lasso_transform_paste();
     test_pages_layers();
     test_render_and_export();

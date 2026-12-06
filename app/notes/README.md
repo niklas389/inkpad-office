@@ -16,6 +16,7 @@ Log: `inkpad-office/notes.log`.
 - "Fast ink: off" in the bottom bar disables the InkView path (fallback if it misbehaves); then ink appears only after lifting the pen.
 - Palm rejection: each Qt touch point is matched to the InkView touch slot at the same screen position (InkView coordinates are screen pixels, verified with inktest), which says pen or finger. Only the pen draws (v5; earlier versions let fingers draw until the first pen stroke, so a palm at app start left marks). A new touch is held back until it is identified: pen touches are replayed and drawn, finger and palm touches are dropped, and a pen that lands while a palm rests on the screen is followed instead of the palm. The self-test covers the two-point tracking (not the InkView part).
 - Pen side button: held when the pen touches down, the stroke erases with the eraser last picked in the toolbar (default: Erase area). InkView reports the button as bit 0x20000 of touch word 7 (v6 log); there are no key or hover events for it.
+- Erasers work live (Samsung Notes style): while the pen moves, strokes under the circle around the tip disappear, in steps of 60 ms (`INKNOTES_ERASE_MS`) repainted through Qt. One gesture is one undo step (inkcore `Editor::begin_group`/`end_group`).
 - Crash reports: on a fatal signal, `notes.log` gets the fault address, PC, LR and code pointers from the stack as `module+offset` (the binary exports its symbols for this).
 
 ## Build
