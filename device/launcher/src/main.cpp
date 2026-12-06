@@ -154,7 +154,7 @@ int main(int argc, char *argv[])
     });
     taskPoll->start(1000);
 
-    // Diagnostic (M1.4): mirror monitor's own log (/tmp/monitor.tlog: task switches,
+    // Diagnostic (M1.4, kept in M1.5): mirror monitor's own log (/tmp/monitor.tlog: task switches,
     // "Task N initialized", cleanups) and its kernel log lines ("set_active_task_internal")
     // into the launcher's folder, to see where the home gesture stops.
     const QString tlogCopy = dataDir + QStringLiteral("/monitor.tlog");
@@ -196,6 +196,8 @@ int main(int argc, char *argv[])
                 }
                 buf[n] = 0;
                 const QByteArray rec(buf, int(n));
+                if (rec.contains("EVT_POINTER") || rec.contains("w2q:") || rec.endsWith("SYNC\n"))
+                    continue;   // touch and screen update noise
                 if (rec.contains("set_active") || rec.contains("U[") || rec.contains("task"))
                     qInfo().noquote() << "kmsg:" << rec.trimmed();
             }
@@ -262,6 +264,16 @@ int main(int argc, char *argv[])
             QCoreApplication::quit();
         });
     }
+
+#ifdef INKPAD_DEVICE
+    // M1.5: the M1.4 kernel log showed the home gesture (global request 66) going to
+    // task 0, i.e. taskmgr.app was not running. Monitor starts it only after the home
+    // task reports that it has started. Report once the first frame is up.
+    QTimer::singleShot(500, &app, [] {
+        SignalTaskStarted();
+        qInfo() << "SignalTaskStarted sent";
+    });
+#endif
 
     const int rc = app.exec();
     qInfo() << "---- launcher exit" << rc;
