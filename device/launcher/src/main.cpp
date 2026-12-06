@@ -257,12 +257,12 @@ int main(int argc, char *argv[])
     }
 
 #ifdef INKPAD_DEVICE
-    // M1.5: the M1.4 kernel log showed the home gesture (global request 66) going to
-    // task 0, i.e. taskmgr.app was not running. Monitor starts it only after the home
-    // task reports that it has started. Report once the first frame is up.
+    // M1.7: the stock home sends MSG_START_SERVICES (0x600) once, after its first frame
+    // (bookshelf.app 0x1a980, iv_ipc_cmd). Without it monitor never starts taskmgr.app,
+    // and the home gesture's global request goes to task 0 (M1.4-M1.6 kernel logs).
     QTimer::singleShot(500, &app, [] {
-        SignalTaskStarted();
-        qInfo() << "SignalTaskStarted sent";
+        iv_ipc_cmd(0x600, 0);
+        qInfo() << "MSG_START_SERVICES sent";
     });
 #endif
 

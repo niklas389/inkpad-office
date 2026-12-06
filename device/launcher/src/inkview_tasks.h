@@ -14,9 +14,10 @@ int SetActiveTask(int task, int subtask);
 int PanelHeight(void);                       // height of the system status bar
 int GetCurrentTask(void);                    // this process' task id
 void GetActiveTask(int *task, int *subtask); // task in front; either pointer may be NULL
-// Sends monitor message 0x514 ("task initialized"). From the home PID, monitor logs
-// "Bookshelf started, allowing all tasks restart"; it gates starting taskmgr.app,
-// which handles the home gesture (global request 66).
-void SignalTaskStarted(void);
+// Sends a command to monitor: hw_ipcrequest(cmd, param, 0, 0, 0, 100).
+// The stock home sends 0x600 (MSG_START_SERVICES) once after its first frame; monitor
+// then starts taskmgr.app (home gesture), reader_controller.app, control_panel_mgr.app
+// and taskmgr_visualizer.app.
+void iv_ipc_cmd(int cmd, int param);
 }
 #endif
