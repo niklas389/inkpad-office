@@ -253,7 +253,7 @@ int main(int argc, char *argv[])
     g_keepCrashHandlers = true;
     qInstallMessageHandler(logHandler);
 
-    qInfo() << "---- probe 5 start, pid" << getpid() << "uid" << getuid() << "ppid" << getppid();
+    qInfo() << "---- probe 6 start, pid" << getpid() << "uid" << getuid() << "ppid" << getppid();
     qInfo() << "parent:" << readProcFile("/proc/" + QByteArray::number(getppid()) + "/cmdline").replace('\0', ' ');
     for (int i = 0; i < argc; ++i)
         qInfo() << "argv[" << i << "]" << argv[i];
@@ -298,6 +298,17 @@ int main(int argc, char *argv[])
     });
     engine.load(QUrl(QStringLiteral("qrc:/probe/Main.qml")));
     qInfo() << "QML loaded";
+    for (QObject *o : engine.rootObjects())
+        if (auto *w = qobject_cast<QWindow *>(o))
+            qInfo() << "window" << w->geometry() << "visible" << w->isVisible()
+                    << "state" << int(w->windowStates());
+    if (auto *qw = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0))) {
+        static int frames = 0;
+        QObject::connect(qw, &QQuickWindow::frameSwapped, qw, [] {
+            if (++frames <= 3 || frames % 50 == 0)
+                qInfo() << "frame rendered" << frames;
+        }, Qt::DirectConnection);
+    }
     if (engine.rootObjects().isEmpty()) {
         qCritical() << "QML failed to load";
         return 1;

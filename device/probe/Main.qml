@@ -4,8 +4,11 @@ import QtQuick.Window
 // Plain QtQuick only (no Controls), so the probe depends on as few device modules as possible.
 Window {
     id: root
+    // Explicit size, like PocketBook's own calendar (its root is a plain Window sized to
+    // the screen). Build 5 used visibility: FullScreen and painted nothing on the device.
+    width: Screen.width
+    height: Screen.height
     visible: true
-    visibility: Window.FullScreen
     color: "white"
     title: "InkPad probe"
 
