@@ -10,6 +10,8 @@ struct PenInfo {
     int raw_tilt_x = 0, raw_tilt_y = 0;
     int x = 0, y = 0;    // screen pixels
     int slot = -1;       // InkView touch slot
+    int flags = 0;       // raw word 7 (65537 seen for pen); probing for the side button
+    int w9 = 0, w10 = 0, w11 = 0;  // raw words after the timestamp, unknown
 };
 
 namespace inkbridge {

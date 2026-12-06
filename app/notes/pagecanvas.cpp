@@ -290,6 +290,7 @@ void PageCanvas::startTouch(const QEventPoint &pt) {
     m_typeKnown = false;
     m_ignoreTouch = false;
     m_held.clear();
+    m_probe.clear();
     m_buffering = inkbridge::available();
     if (m_backend) qInfo() << "touch begin" << m_backend->mode() << pt.position() << (m_buffering ? "held" : "");
     classify(pt);
@@ -303,6 +304,10 @@ void PageCanvas::classify(const QEventPoint &pt) {
     PenInfo info = inkbridge::penAt((float)sp.x(), (float)sp.y());
     if (!info.valid) return;
     m_touchPen = info;
+    {
+        QString k = QStringLiteral("dev%1/f%2/%3/%4/%5").arg(info.devtype).arg(info.flags).arg(info.w9).arg(info.w10).arg(info.w11);
+        if (!m_probe.contains(k)) m_probe += (m_probe.isEmpty() ? QString() : QStringLiteral(" ")) + k;
+    }
     if (m_typeKnown) return;
     m_typeKnown = true;
     if (info.devtype == 2) {
@@ -364,6 +369,8 @@ void PageCanvas::touchEvent(QTouchEvent *e) {
         }
     }
     if (e->type() == QEvent::TouchEnd || e->type() == QEvent::TouchCancel) {
+        if (!m_probe.isEmpty()) qInfo() << "touch words:" << m_probe;
+        m_probe.clear();
         if (m_trackId >= 0 && !m_ignoreTouch && !m_buffering && m_phase != Phase::Idle) end();
         m_trackId = -1;
         m_ignoreTouch = false;

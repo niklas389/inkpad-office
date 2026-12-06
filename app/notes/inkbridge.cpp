@@ -34,6 +34,10 @@ static PenInfo fromWords(const int *w, int slot) {
     p.raw_tilt_x = w[4];
     p.raw_tilt_y = w[5];
     p.devtype = w[6];
+    p.flags = w[7];
+    p.w9 = w[9];
+    p.w10 = w[10];
+    p.w11 = w[11];
     p.slot = slot;
     return p;
 }

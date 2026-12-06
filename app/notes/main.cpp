@@ -12,6 +12,7 @@
 #include <QTimer>
 #include <functional>
 #include <QMouseEvent>
+#include <QKeyEvent>
 #include <QQuickItem>
 #include <QPointingDevice>
 #include <QTest>
@@ -107,6 +108,20 @@ static void installCrashHandler() {
     for (int sig : {SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGFPE}) sigaction(sig, &sa, nullptr);
 }
 
+// Side button probe: log every key the platform delivers.
+class KeyLogger : public QObject {
+public:
+    bool eventFilter(QObject *o, QEvent *e) override {
+        if (e->type() == QEvent::KeyPress || e->type() == QEvent::KeyRelease) {
+            auto *k = static_cast<QKeyEvent *>(e);
+            if (!k->isAutoRepeat() && o->isWindowType())
+                qInfo() << (e->type() == QEvent::KeyPress ? "key press" : "key release") << Qt::hex << k->key()
+                        << "native" << k->nativeScanCode() << k->nativeVirtualKey();
+        }
+        return false;
+    }
+};
+
 int main(int argc, char *argv[]) {
     if (!qEnvironmentVariableIsSet("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", "pocketbook2");
     qputenv("QSG_RENDER_LOOP", "threaded");
@@ -132,6 +147,8 @@ int main(int argc, char *argv[]) {
     g_platformHandler = qInstallMessageHandler(logHandler);
     // the platform plugin may install its own crash handlers; ours print a backtrace
     installCrashHandler();
+    static KeyLogger keyLogger;
+    app.installEventFilter(&keyLogger);
     qInfo() << "platform" << QGuiApplication::platformName() << "Qt" << qVersion();
 
     qmlRegisterType<PageCanvas>("InkNotes", 1, 0, "PageCanvas");
