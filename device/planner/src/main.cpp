@@ -113,6 +113,7 @@ int main(int argc, char *argv[])
     if (qEnvironmentVariableIsSet("PLANNER_SCREENSHOT")) {
         auto *win = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
         QTimer::singleShot(0, &tasks, &TaskStore::sync);
+        QTimer::singleShot(0, &calendar, &CalendarStore::refresh);
         QTimer::singleShot(3000, &app, [win] {
             win->grabWindow().save(qEnvironmentVariable("PLANNER_SCREENSHOT"));
             QCoreApplication::quit();

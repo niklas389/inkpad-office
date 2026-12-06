@@ -177,6 +177,9 @@ Window {
                 Text { width: parent.width; wrapMode: Text.Wrap; font.pixelSize: root.fontBody
                        visible: text.length > 0; text: root.selected ? root.selected.location : "" }
                 Text { width: parent.width; wrapMode: Text.Wrap; font.pixelSize: root.fontSmall
+                       visible: calendar.calendars().length > 1 && root.selected !== null
+                       text: root.selected ? root.t("Calendar") + ": " + root.selected.calendar : "" }
+                Text { width: parent.width; wrapMode: Text.Wrap; font.pixelSize: root.fontSmall
                        visible: text.length > 0; maximumLineCount: 18; elide: Text.ElideRight
                        text: root.selected ? root.selected.description : "" }
                 Btn { text: root.t("Close"); onClicked: root.selected = null }

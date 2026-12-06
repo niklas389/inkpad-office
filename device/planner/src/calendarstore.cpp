@@ -7,6 +7,8 @@
 #include <QSaveFile>
 #include <QSettings>
 
+#include <algorithm>
+
 namespace {
 // Expanded window around today. Recurrences are expanded once per sync.
 constexpr int kDaysBack = 400;
@@ -18,16 +20,40 @@ CalendarStore::CalendarStore(const QString &dataDir, QObject *parent)
 {
     QDir().mkpath(m_dir + QStringLiteral("/cache"));
     QSettings cfg(m_dir + QStringLiteral("/config.ini"), QSettings::IniFormat);
-    m_url = cfg.value(QStringLiteral("proton/ics_url")).toString().trimmed();
-    m_refreshMinutes = qMax(5, cfg.value(QStringLiteral("proton/refresh_minutes"), 30).toInt());
 
-    m_timer.setInterval(m_refreshMinutes * 60 * 1000);
+    auto add = [&](const QString &section, const QString &cacheName) {
+        const QString url = cfg.value(section + QStringLiteral("/ics_url")).toString().trimmed();
+        if (url.isEmpty())
+            return;
+        Source s;
+        s.url = url;
+        s.configName = cfg.value(section + QStringLiteral("/name")).toString().trimmed();
+        s.marker = cfg.value(section + QStringLiteral("/marker")).toString().trimmed();
+        s.cacheFile = m_dir + QStringLiteral("/cache/") + cacheName;
+        m_sources.append(s);
+    };
+    add(QStringLiteral("proton"), QStringLiteral("proton.ics"));
+    // [calendar1] ... [calendar20]; gaps are allowed.
+    for (int i = 1; i <= 20; ++i) {
+        const QString sec = QStringLiteral("calendar%1").arg(i);
+        add(sec, sec + QStringLiteral(".ics"));
+    }
+
+    const int minutes = qMax(5, cfg.value(QStringLiteral("proton/refresh_minutes"), 30).toInt());
+    m_timer.setInterval(minutes * 60 * 1000);
     connect(&m_timer, &QTimer::timeout, this, &CalendarStore::refresh);
     m_timer.start();
 
-    loadCache();
-    if (m_url.isEmpty())
+    bool anyCache = false;
+    for (Source &s : m_sources) {
+        loadCache(s);
+        anyCache |= s.loaded;
+    }
+    rebuild();
+    if (m_sources.isEmpty())
         setStatus(QStringLiteral("No calendar link set. Put ics_url into %1/config.ini").arg(m_dir));
+    else if (anyCache)
+        setStatus(QStringLiteral("Showing saved calendar"));
 }
 
 void CalendarStore::setStatus(const QString &s)
@@ -37,74 +63,135 @@ void CalendarStore::setStatus(const QString &s)
     emit changed();
 }
 
-void CalendarStore::loadCache()
+void CalendarStore::loadCache(Source &s)
 {
-    QFile f(m_dir + QStringLiteral("/cache/proton.ics"));
+    QFile f(s.cacheFile);
     if (!f.open(QIODevice::ReadOnly))
         return;
-    apply(f.readAll(), QFileInfo(f).lastModified());
-    setStatus(QStringLiteral("Showing saved calendar"));
+    apply(s, f.readAll(), QFileInfo(f).lastModified());
 }
 
-void CalendarStore::apply(const QByteArray &ics, const QDateTime &fetchedAt)
+bool CalendarStore::apply(Source &s, const QByteArray &ics, const QDateTime &fetchedAt)
 {
     const QDateTime today(QDate::currentDate(), QTime(0, 0));
     ParseResult r = parseIcs(ics, today.addDays(-kDaysBack), today.addDays(kDaysAhead));
     if (!r.error.isEmpty()) {
-        setStatus(r.error);
-        return;
+        s.error = r.error;
+        return false;
     }
-    m_events = std::move(r.events);
-    m_calendarName = r.calendarName;
-    m_lastSync = fetchedAt;
+    s.events = std::move(r.events);
+    s.feedName = r.calendarName;
+    s.fetchedAt = fetchedAt;
+    s.loaded = true;
+    qInfo() << "calendar: parsed" << r.masterEvents << "events," << s.events.size() << "occurrences";
+    return true;
+}
+
+void CalendarStore::rebuild()
+{
+    m_events.clear();
+    m_eventSource.clear();
+    QList<std::pair<const CalendarEvent *, int>> all;
+    QStringList names;
+    QDateTime oldest;
+    for (int i = 0; i < m_sources.size(); ++i) {
+        Source &s = m_sources[i];
+        s.name = !s.configName.isEmpty() ? s.configName
+               : !s.feedName.isEmpty()   ? s.feedName
+                                         : QStringLiteral("Calendar %1").arg(i + 1);
+        names << s.name;
+    }
+    for (int i = 0; i < m_sources.size(); ++i) {
+        const Source &s = m_sources[i];
+        for (const CalendarEvent &e : s.events)
+            all.append({&e, i});
+        if (s.loaded && (!oldest.isValid() || s.fetchedAt < oldest))
+            oldest = s.fetchedAt;
+    }
+    std::stable_sort(all.begin(), all.end(),
+                     [](const auto &a, const auto &b) { return a.first->start < b.first->start; });
+    m_events.reserve(all.size());
+    for (const auto &p : all) {
+        m_events.append(*p.first);
+        m_eventSource.append(p.second);
+    }
+    m_calendarName = names.join(QStringLiteral(", "));
+    m_lastSync = oldest; // the least recently updated calendar
     ++m_revision;
-    qInfo() << "calendar: parsed" << r.masterEvents << "events," << m_events.size() << "occurrences";
     emit changed();
 }
 
 void CalendarStore::refresh()
 {
-    if (m_url.isEmpty() || m_busy)
+    if (m_sources.isEmpty() || m_busy)
         return;
-    QString url = m_url;
-    // Proton shares links as webcal:// in some places.
-    if (url.startsWith(QLatin1String("webcal://")))
-        url.replace(0, 6, QStringLiteral("https"));
-    QNetworkRequest req{QUrl(url)};
-    req.setTransferTimeout(30000);
-    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     m_busy = true;
+    m_pending = m_sources.size();
     setStatus(QStringLiteral("Updating..."));
-    QNetworkReply *reply = m_net.get(req);
-    connect(reply, &QNetworkReply::finished, this, [this, reply] {
-        reply->deleteLater();
-        m_busy = false;
-        const int http = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        if (reply->error() != QNetworkReply::NoError) {
-            // Never log the URL: it contains the calendar's decryption key.
-            setStatus(QStringLiteral("Update failed (%1). Showing saved calendar.")
-                          .arg(http ? QStringLiteral("HTTP %1").arg(http) : reply->errorString()));
-            return;
-        }
-        const QByteArray body = reply->readAll();
-        if (!body.contains("BEGIN:VCALENDAR")) {
-            setStatus(QStringLiteral("Update failed: the link did not return a calendar."));
-            return;
-        }
-        QSaveFile out(m_dir + QStringLiteral("/cache/proton.ics"));
-        if (out.open(QIODevice::WriteOnly)) {
-            out.write(body);
-            out.commit();
-        }
-        apply(body, QDateTime::currentDateTime());
-        setStatus(QStringLiteral("Up to date"));
-    });
+    for (int i = 0; i < m_sources.size(); ++i) {
+        QString url = m_sources[i].url;
+        // Calendar links are often shared as webcal://.
+        if (url.startsWith(QLatin1String("webcal://")))
+            url.replace(0, 6, QStringLiteral("https"));
+        QNetworkRequest req{QUrl(url)};
+        req.setTransferTimeout(30000);
+        req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+        QNetworkReply *reply = m_net.get(req);
+        connect(reply, &QNetworkReply::finished, this, [this, reply, i] {
+            reply->deleteLater();
+            Source &s = m_sources[i];
+            const int http = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            const QByteArray body = reply->readAll();
+            if (reply->error() != QNetworkReply::NoError) {
+                // Never log the URL: share links contain the calendar's key.
+                s.error = http ? QStringLiteral("HTTP %1").arg(http) : reply->errorString();
+            } else if (!body.contains("BEGIN:VCALENDAR")) {
+                s.error = QStringLiteral("no calendar");
+            } else if (apply(s, body, QDateTime::currentDateTime())) {
+                s.error.clear();
+                QSaveFile out(s.cacheFile);
+                if (out.open(QIODevice::WriteOnly)) {
+                    out.write(body);
+                    out.commit();
+                }
+            }
+            if (--m_pending == 0)
+                finishRefresh();
+        });
+    }
 }
 
-static QVariantMap toMap(const CalendarEvent &e)
+void CalendarStore::finishRefresh()
 {
+    m_busy = false;
+    QStringList failed;
+    for (const Source &s : m_sources) {
+        if (!s.error.isEmpty()) {
+            failed << (m_sources.size() > 1 ? s.name + QStringLiteral(": ") + s.error : s.error);
+        }
+    }
+    rebuild();
+    if (failed.isEmpty())
+        setStatus(QStringLiteral("Up to date"));
+    else
+        setStatus(QStringLiteral("Update failed (%1). Showing saved calendar.").arg(failed.join(QStringLiteral("; "))));
+}
+
+QVariantList CalendarStore::calendars() const
+{
+    QVariantList out;
+    for (const Source &s : m_sources)
+        out.append(QVariantMap{{QStringLiteral("name"), s.name}, {QStringLiteral("marker"), s.marker}});
+    return out;
+}
+
+QVariantMap CalendarStore::toMap(int index) const
+{
+    const CalendarEvent &e = m_events[index];
+    const Source &s = m_sources[m_eventSource[index]];
     return {
-        {QStringLiteral("title"), e.title},
+        {QStringLiteral("title"), s.marker.isEmpty() ? e.title : s.marker + QLatin1Char(' ') + e.title},
+        {QStringLiteral("calendar"), s.name},
         {QStringLiteral("location"), e.location},
         {QStringLiteral("description"), e.description},
         {QStringLiteral("start"), e.start},
@@ -116,11 +203,12 @@ static QVariantMap toMap(const CalendarEvent &e)
 QVariantList CalendarStore::eventsBetween(const QDateTime &from, const QDateTime &to) const
 {
     QVariantList out;
-    for (const CalendarEvent &e : m_events) {
+    for (int i = 0; i < m_events.size(); ++i) {
+        const CalendarEvent &e = m_events[i];
         if (e.start >= to)
             break; // sorted by start
         if (e.end > from || (e.end == e.start && e.start >= from))
-            out.append(toMap(e));
+            out.append(toMap(i));
     }
     return out;
 }

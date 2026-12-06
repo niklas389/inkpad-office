@@ -8,8 +8,10 @@
 #include <QTimer>
 #include <QVariantList>
 
-// Keeps the Proton calendar (read-only ICS share link) on the device:
-// fetches it, caches the raw feed for offline use and serves expanded events to QML.
+// Keeps read-only ICS calendars (Proton share link and any other subscription) on the
+// device: fetches them, caches the raw feeds for offline use and serves the merged,
+// expanded events to QML. Config: [proton] ics_url (first calendar, kept for
+// compatibility) and [calendar1], [calendar2], ... with name, ics_url, marker.
 class CalendarStore : public QObject
 {
     Q_OBJECT
@@ -29,9 +31,12 @@ public:
     QDateTime lastSync() const { return m_lastSync; }
     QString calendarName() const { return m_calendarName; }
     int revision() const { return m_revision; }
-    bool configured() const { return !m_url.isEmpty(); }
+    bool configured() const { return !m_sources.isEmpty(); }
+    // name and marker of each calendar, in config order.
+    Q_INVOKABLE QVariantList calendars() const;
 
-    // Events overlapping [from, to), as maps: title, location, description, start, end, allDay.
+    // Events overlapping [from, to), as maps: title, location, description, start, end,
+    // allDay, calendar (name). title starts with the calendar's marker, if it has one.
     Q_INVOKABLE QVariantList eventsBetween(const QDateTime &from, const QDateTime &to) const;
     // Number of events per day for a range of days, starting at the date of `from`.
     Q_INVOKABLE QVariantList countsPerDay(const QDateTime &from, int days) const;
@@ -41,16 +46,34 @@ signals:
     void changed();
 
 private:
-    void loadCache();
-    void apply(const QByteArray &ics, const QDateTime &fetchedAt);
+    struct Source {
+        QString configName;
+        QString feedName; // the feed's X-WR-CALNAME
+        QString name;     // shown: configName, else feedName, else "Calendar N"
+        QString marker;   // optional short prefix for titles, e.g. "A"
+        QString url;
+        QString cacheFile;
+        QList<CalendarEvent> events;
+        QDateTime fetchedAt;
+        QString error;    // last update error, empty if fine
+        bool loaded = false;
+    };
+
+    void loadCache(Source &s);
+    bool apply(Source &s, const QByteArray &ics, const QDateTime &fetchedAt);
+    void rebuild();
+    void finishRefresh();
     void setStatus(const QString &s);
 
     QString m_dir;
-    QString m_url;
-    int m_refreshMinutes = 30;
+    QList<Source> m_sources;
+    int m_pending = 0;
+    bool m_anyFetched = false;
     QNetworkAccessManager m_net;
     QTimer m_timer;
-    QList<CalendarEvent> m_events;
+    QVariantMap toMap(int index) const;
+    QList<CalendarEvent> m_events;   // all calendars, sorted by start
+    QList<int> m_eventSource;        // index into m_sources per event
     QString m_status;
     QString m_calendarName;
     QDateTime m_lastSync;

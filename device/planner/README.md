@@ -2,7 +2,8 @@
 
 Calendar and tasks for the E-Ink screen.
 
-- Calendar (phase 1): read-only, from the Proton Calendar share link; day, week and month views.
+- Calendar (phase 1): read-only, from the Proton Calendar share link plus any number of other
+  ICS links (`[calendar1]`, `[calendar2]`, ... in `config.ini`); day, week and month views.
 - Tasks (phase 2): real VTODO tasks on your own CalDAV server, readable and editable from
   any CalDAV client (phone, Thunderbird, DAVx5 + Tasks.org). Works offline: changes made
   without a connection are queued and sent at the next sync.
@@ -15,8 +16,8 @@ Calendar and tasks for the E-Ink screen.
 3. Start "inkpad-planner" from the app list. The first start downloads the calendar;
    later starts show the saved copy at once and update in the background.
 
-Files on the device (`applications/inkpad-planner/`): `config.ini`, `cache/proton.ics`
-(the last downloaded calendar), `cache/tasks.json` (tasks plus changes not yet sent),
+Files on the device (`applications/inkpad-planner/`): `config.ini`, `cache/proton.ics` and
+`cache/calendarN.ics` (the last downloaded calendars), `cache/tasks.json` (tasks plus changes not yet sent),
 `planner.log`. The log never contains the link or the password.
 
 ## Use

@@ -10,6 +10,18 @@ ics_url=
 ; to publish changes to the link.
 refresh_minutes=30
 
+; More read-only calendars: [calendar1], [calendar2], ... up to [calendar20].
+; Any public iCal/ICS link works (webcal:// is fine). Proton itself may take up to
+; 8 hours to publish changes; other providers have their own delays.
+; name   = shown in the event details (default: the calendar's own name)
+; marker = optional short text put before every event title, e.g. A or *,
+;          to tell calendars apart on the greyscale screen
+; name and marker also work in [proton]. refresh_minutes in [proton] applies to all calendars.
+;[calendar1]
+;name=Work
+;marker=W
+;ics_url=https://example.org/work.ics
+
 [caldav]
 ; Your CalDAV server (server/caldav in this repository). url is your home folder on the
 ; server, ending in /, e.g. https://dav.example.org/niklas/ . Every collection there that

@@ -16,7 +16,7 @@ const de = {
     "Up to date": "Kalender aktuell", "Showing saved calendar": "Gespeicherter Kalender",
     "Updating...": "Kalender wird aktualisiert …", "Tasks up to date": "Aufgaben aktuell",
     "Tasks: syncing...": "Aufgaben werden synchronisiert …", "Tasks: saved copy": "Aufgaben: gespeicherte Kopie",
-    "(no title)": "(ohne Titel)",
+    "(no title)": "(ohne Titel)", "Calendar": "Kalender",
     "Tasks: no server set ([caldav] in config.ini)": "Aufgaben: kein Server eingetragen ([caldav] in config.ini)",
     "Update failed: the link did not return a calendar.": "Aktualisierung fehlgeschlagen: Der Link liefert keinen Kalender."
 };
