@@ -40,6 +40,27 @@ If the dock is still covered by the status bar, set `"bottom_inset"` (pixels) in
 - The home page is a grid set by `home` in the config (see `config/inkpad-launcher.json.example`).
 - `launcher.log` is recreated within a second if it is deleted.
 
+## Editing the home screen on the device (M4)
+
+Menu ⋮ > "Edit home screen", hold an empty spot of the home page, or hold an app >
+"Edit home screen and dock". Changes apply with "Done" (saved to the config file's `home`
+and `dock` keys) or are dropped with "Cancel".
+
+- Grid: Columns and Rows − / + (shrinking stops while an item would fall outside).
+- Tap an empty cell: add a widget (Calendar, Tasks, Notes, Continue reading) or an app.
+- Tap an item to select it: arrows move it, Wider/Narrower/Taller/Shorter resize it,
+  Icon… sets an app's icon, Remove takes it off. With an item selected, tapping an empty
+  cell moves it there. Moves and sizes that would overlap another item are refused.
+- Dock: tap an app to select it (◀ ▶ to reorder, Icon…, Remove), "+ Add" adds an app
+  (up to 6). The All apps button cannot be removed.
+
+## Notes widget (M4)
+
+Recently changed notebooks of InkPad Notes (`/mnt/ext1/Notes`, nested folders, newest
+first) with folder, date, page count and the notebook's `thumb.png` preview (written by
+InkPad Notes v14 and later). Tap a notebook to open it (`--open <folder>`), "New notebook"
+creates one (`--new`). A notes app that is already running is only brought to the front.
+
 ## Calendar and task widgets (M3)
 
 The `calendar` and `tasks` widgets show the Planner's data. They read the Planner's
@@ -57,8 +78,8 @@ calendars (`[proton]`, `[calendar1]`...) and the task server (`[caldav]`) there 
 - The Planner and the launcher share `cache/tasks.json`; each reloads it when the other
   changed it before it changes a task.
 - The calendar/task code is a copy of the Planner's (`src/planner/`, from branch
-  `claude/project-thread-lfjiiz`, commit 968cb10), unchanged; copy it again after changes there.
-- Tapping an event opens the Planner on that day (`--view day --date`), a task on its task list. A Planner that is already running is only brought to the front, on the page it showed.
+  `claude/project-thread-lfjiiz`, commit 76b2aa6), unchanged; copy it again after changes there.
+- Tapping an event opens the Planner on that day (`--view day --date`), a task in the Planner's task editor (`--task <id>`). A running Planner quits and the new start takes over (Planner 76b2aa6), so the options always apply.
 
 ## Build
 

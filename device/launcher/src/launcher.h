@@ -36,6 +36,9 @@ class Launcher : public QObject
     Q_PROPERTY(QString iconDir READ iconDir CONSTANT)
     // All apps including hidden ones; each entry has "hidden".
     Q_PROPERTY(QVariantList allAppsWithHidden READ allAppsWithHidden NOTIFY changed)
+    // M4: notebooks of InkPad Notes, most recently changed first:
+    // {title, path, folder, modified (ms), pages, thumb (file URL or "")}.
+    Q_PROPERTY(QVariantList notebooks READ notebooks NOTIFY notebooksChanged)
 
 public:
     explicit Launcher(QString configPath, QString root, QObject *parent = nullptr);
@@ -55,6 +58,7 @@ public:
     bool showDate() const { return m_showDate; }
     QVariantList allAppsWithHidden() const { return m_allAppsWithHidden; }
     QString bootApp() const { return m_bootApp; }
+    QVariantList notebooks() const { return m_notebooks; }
     QVariantList categories() const { return m_categories; }
     QStringList categoryNames() const;
     QString iconDir() const { return QStringLiteral("/mnt/ext1/system/inkpad-launcher/icons"); }
@@ -65,8 +69,16 @@ public:
     Q_INVOKABLE void refreshReading();       // KOReader last book
     Q_INVOKABLE void launch(const QString &id);
     Q_INVOKABLE void openLastBook();
-    // Planner on a view (day|week|month|tasks) and date; a running planner is only brought to the front.
+    // Planner on a view (day|week|month|tasks) and date; a running planner hands over to the new start.
     Q_INVOKABLE void openPlanner(const QString &view, const QDate &date);
+    Q_INVOKABLE void openPlannerTask(const QString &taskId);   // task editor
+    // InkPad Notes: open a notebook folder / create one (a running app is only brought to the front).
+    Q_INVOKABLE void openNotebook(const QString &path);
+    Q_INVOKABLE void newNotebook();
+    Q_INVOKABLE void refreshNotebooks();
+    // M4 on-device editing. items: [{widget | id, col, row, cols, rows}]; ids: dock apps in order.
+    Q_INVOKABLE bool saveHome(int columns, int rows, const QVariantList &items);
+    Q_INVOKABLE bool setDock(const QStringList &ids);
     Q_INVOKABLE bool setHidden(const QString &id, bool hidden);   // writes the config file
     Q_INVOKABLE bool setBootApp(const QString &id);               // "" = none
     Q_INVOKABLE bool setCalendarDays(int days);                   // 1, 2 or 7
@@ -84,11 +96,13 @@ signals:
     void readingChanged();
     void statusChanged();
     void restartRequested();
+    void notebooksChanged();
 
 private:
     QVariantMap appEntry(const QString &id) const;
     void discoverApps();
     void startApp(const QString &path, const QStringList &args, const QString &title);
+    void startWithArgs(const QString &id, const QStringList &args, bool takeover = false);
     void setStatus(const QString &s);
     bool editConfig(const std::function<void(QJsonObject &)> &change);
     QString dev(const QString &p) const { return m_root + p; } // test root prefix
@@ -112,5 +126,6 @@ private:
     bool m_showDate = false;
     QString m_bootApp;
     QVariantMap m_reading;
+    QVariantList m_notebooks;
     QString m_status;
 };

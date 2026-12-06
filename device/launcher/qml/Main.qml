@@ -21,6 +21,37 @@ Window {
     property var menuApp: null           // app whose menu is open
     property string picker: ""           // "", "icon", "category"
     property date today: new Date()
+    // M4 on-device editing of the home page and the dock
+    property bool editing: false
+    property var editDock: []            // dock entries while editing
+    property int dockSel: -1
+
+    function startEditing() {
+        closeOverlays()
+        showAll = false; showSettings = false; showHidden = false
+        editor.load()
+        editDock = launcher.dock.slice()
+        dockSel = -1
+        editing = true
+    }
+    function finishEditing(save) {
+        if (save) {
+            launcher.saveHome(editor.columns, editor.rows, editor.items)
+            const ids = editDock.map(e => e.id)
+            if (JSON.stringify(ids) !== JSON.stringify(launcher.dock.map(e => e.id)))
+                launcher.setDock(ids)
+        }
+        editing = false
+        editor.forDock = false
+    }
+    function moveDock(d) {
+        const i = dockSel, j = i + d
+        if (i < 0 || j < 0 || j >= editDock.length) return
+        const copy = editDock.slice()
+        const t = copy[i]; copy[i] = copy[j]; copy[j] = t
+        editDock = copy
+        dockSel = j
+    }
 
     Component.onCompleted: {
         showSettings = initialPage === "settings"
@@ -28,6 +59,29 @@ Window {
         showAll = initialPage === "apps" || showHidden
         if (initialPage === "appmenu") menuApp = launcher.allApps[0]
         if (initialPage === "icons") { menuApp = launcher.allApps[0]; picker = "icon" }
+        if (initialPage.startsWith("edit")) startEditing()
+        if (initialPage === "editsel") editor.selected = 1
+        if (initialPage === "editadd") editor.addCell = { col: 3, row: 5 }
+        if (initialPage === "editdock") dockSel = 1
+        if (initialPage === "edittest") {   // development aid: scripted edits, then save
+            const log = m => console.log("edittest: " + m)
+            log("items " + editor.items.length + " grid " + editor.columns + "x" + editor.rows)
+            editor.setGrid(editor.columns, editor.rows + 2)
+            log("rows now " + editor.rows)
+            editor.addCell = { col: 0, row: 6 }
+            editor.add({ widget: "notes" }, 2, 2)
+            const n = editor.items[editor.items.length - 1]
+            log("added notes at " + n.col + "," + n.row + " size " + n.cols + "x" + n.rows)
+            log("move onto calendar allowed: " + editor.tryPlace(editor.items.length - 1, 0, 1, 2, 2))
+            log("widen: " + editor.tryPlace(editor.items.length - 1, 0, 6, 3, 2))
+            editor.addCell = { col: 3, row: 6 }
+            editor.add({ id: "koreader" }, 1, 1)
+            log("app added: " + JSON.stringify(editor.items[editor.items.length - 1]))
+            log("shrink rows blocked: " + (editor.setGrid(editor.columns, 6), editor.rows))
+            editDock = editDock.filter(e => e.id !== "planner")
+            finishEditing(true)
+            log("saved: rows " + launcher.homeRows + " items " + launcher.homeItems.length + " dock " + launcher.dock.map(e => e.id).join(","))
+        }
     }
 
     function closeOverlays() { menuOpen = false; menuApp = null; picker = "" }
@@ -56,14 +110,23 @@ Window {
         height: 72
         Text {
             anchors { left: parent.left; verticalCenter: parent.verticalCenter }
-            visible: launcher.showDate || root.showAll || root.showSettings
-            text: root.showSettings ? "Launcher settings"
+            visible: launcher.showDate || root.showAll || root.showSettings || root.editing
+            text: root.editing ? "Edit home screen"
+                : root.showSettings ? "Launcher settings"
                 : root.showAll ? (root.showHidden ? "Tap to show or hide apps" : "All apps")
                 : Qt.formatDate(root.today, "dddd, d MMMM")
-            font.pixelSize: 40; font.bold: root.showAll || root.showSettings
+            font.pixelSize: 40; font.bold: root.showAll || root.showSettings || root.editing
+        }
+        Row {
+            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+            visible: root.editing
+            spacing: 16
+            SmallButton { text: "Cancel"; height: 72; radius: 36; onClicked: root.finishEditing(false) }
+            SmallButton { text: "Done"; height: 72; radius: 36; selected: true; onClicked: root.finishEditing(true) }
         }
         Rectangle {
             anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+            visible: !root.editing
             width: 72; height: 72; radius: 36
             color: root.menuOpen ? "black" : "white"
             border.color: "black"; border.width: 2
@@ -88,10 +151,14 @@ Window {
         Item {
             id: home
             anchors.fill: parent
-            visible: !root.showAll && !root.showSettings
+            visible: !root.showAll && !root.showSettings && !root.editing
             readonly property real cellW: (width - (launcher.homeColumns - 1) * root.gap) / launcher.homeColumns
             readonly property real cellH: (height - (launcher.homeRows - 1) * root.gap) / launcher.homeRows
 
+            MouseArea {   // hold on an empty spot: edit the home screen
+                anchors.fill: parent
+                onPressAndHold: root.startEditing()
+            }
             Repeater {
                 model: launcher.homeItems
                 Loader {
@@ -102,6 +169,7 @@ Window {
                     sourceComponent: modelData.widget === "continue_reading" ? readingComp
                                    : modelData.widget === "calendar" ? calendarComp
                                    : modelData.widget === "tasks" ? tasksComp
+                                   : modelData.widget === "notes" ? notesComp
                                    : appComp
                     property var entry: modelData
                 }
@@ -109,6 +177,7 @@ Window {
             Component { id: readingComp; ReadingCard {} }
             Component { id: calendarComp; CalendarWidget {} }
             Component { id: tasksComp; TaskWidget {} }
+            Component { id: notesComp; NotesWidget {} }
             Component {
                 id: appComp
                 Tile {
@@ -169,6 +238,20 @@ Window {
             }
         }
 
+        // ---------------- home screen editor (M4) ----------------
+        HomeEditor {
+            id: editor
+            anchors.fill: parent
+            visible: root.editing
+            dockSelected: root.dockSel >= 0
+            onIconRequested: entry => { root.menuApp = entry; root.picker = "icon" }
+            onDockAppPicked: entry => {
+                if (root.editDock.some(e => e.id === entry.id)) { launcher.notify(entry.title + " is already in the dock"); return }
+                root.editDock = root.editDock.concat([entry])
+                root.dockSel = root.editDock.length - 1
+            }
+        }
+
         // ---------------- launcher settings ----------------
         Column {
             anchors.fill: parent
@@ -218,6 +301,24 @@ Window {
         text: launcher.status
         font.pixelSize: 26; color: "#444"
         height: 34
+        visible: !(root.editing && root.dockSel >= 0)
+    }
+    Row {   // dock actions while editing
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: dock.top; bottomMargin: 16 }
+        visible: root.editing && root.dockSel >= 0
+        spacing: 12
+        readonly property var it: root.dockSel >= 0 && root.dockSel < root.editDock.length ? root.editDock[root.dockSel] : null
+        SmallButton { text: "◀"; onClicked: root.moveDock(-1) }
+        SmallButton { text: "▶"; onClicked: root.moveDock(1) }
+        SmallButton {
+            text: "Icon…"
+            onClicked: { root.menuApp = parent.it; root.picker = "icon" }
+        }
+        SmallButton {
+            text: "Remove"
+            enabled: parent.it !== null && parent.it.id !== "apps"
+            onClicked: { root.editDock = root.editDock.filter((_, k) => k !== root.dockSel); root.dockSel = -1 }
+        }
     }
 
     Rectangle {   // floating dock: light grey, rounded, inset from the edges
@@ -234,9 +335,10 @@ Window {
             anchors.fill: parent
             anchors.margins: 20
             spacing: 20
-            readonly property int n: Math.max(1, launcher.dock.length)
+            readonly property bool canAdd: root.editing && root.editDock.length < 6
+            readonly property int n: Math.max(1, (root.editing ? root.editDock.length : launcher.dock.length) + (canAdd ? 1 : 0))
             Repeater {
-                model: launcher.dock
+                model: root.editing ? root.editDock : launcher.dock
                 Tile {
                     width: (dockRow.width - (dockRow.n - 1) * dockRow.spacing) / dockRow.n
                     height: dockRow.height
@@ -244,16 +346,26 @@ Window {
                     borderWidth: 0
                     entry: modelData
                     label: modelData.id === "apps" && root.showAll ? "Home" : modelData.title
-                    inverted: modelData.id === "apps" && root.showAll
+                    inverted: root.editing ? root.dockSel === index : modelData.id === "apps" && root.showAll
                     onClicked: {
+                        if (root.editing) { root.dockSel = root.dockSel === index ? -1 : index; editor.selected = -1; return }
                         root.closeOverlays()
                         root.showSettings = false
                         if (modelData.id === "apps") { root.showAll = !root.showAll; root.showHidden = false; return }
                         root.showAll = false
                         launcher.launch(modelData.id)
                     }
-                    onPressAndHold: if (modelData.id !== "apps") root.menuApp = modelData
+                    onPressAndHold: if (!root.editing && modelData.id !== "apps") root.menuApp = modelData
                 }
+            }
+            Tile {
+                visible: dockRow.canAdd
+                width: (dockRow.width - (dockRow.n - 1) * dockRow.spacing) / dockRow.n
+                height: dockRow.height
+                radius: 20
+                borderWidth: 0
+                label: "+ Add"
+                onClicked: { root.dockSel = -1; editor.forDock = true }
             }
         }
     }
@@ -296,6 +408,10 @@ Window {
                 onTriggered: { root.closeOverlays(); root.showSettings = !root.showSettings; root.showHidden = false }
             }
             MenuItem {
+                label: "Edit home screen"
+                onTriggered: root.startEditing()
+            }
+            MenuItem {
                 label: "Reload configuration"
                 onTriggered: { root.closeOverlays(); launcher.reload(); launcher.refreshReading(); launcher.notify("Configuration reloaded") }
             }
@@ -323,6 +439,7 @@ Window {
                 elide: Text.ElideRight
             }
             MenuItem { label: "Set icon…"; onTriggered: root.picker = "icon" }
+            MenuItem { label: "Edit home screen and dock"; onTriggered: root.startEditing() }
             MenuItem {
                 visible: root.menuApp !== null && root.menuApp.customIcon === true
                 label: "Use default icon"

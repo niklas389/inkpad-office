@@ -151,7 +151,7 @@ Rectangle {
                     }
                     MouseArea {
                         anchors.fill: textCol
-                        onClicked: launcher.openPlanner("tasks", task.hasDue ? task.due : new Date())
+                        onClicked: launcher.openPlannerTask(task.id)
                     }
                 }
             }

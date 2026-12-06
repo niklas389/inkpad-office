@@ -8,6 +8,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <functional>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSet>
@@ -386,7 +387,7 @@ void Launcher::reload()
             if (o.contains("widget")) {
                 const QString w = o.value("widget").toString();
                 if (w != QLatin1String("continue_reading") && w != QLatin1String("calendar")
-                    && w != QLatin1String("tasks")) {
+                    && w != QLatin1String("tasks") && w != QLatin1String("notes")) {
                     qWarning() << "unknown widget" << w;
                     continue;
                 }
@@ -444,6 +445,7 @@ QVariantMap Launcher::appEntry(const QString &id) const
 
 void Launcher::refreshReading()
 {
+    refreshNotebooks();
     QVariantMap r;
     const QString settings = readText(dev(QStringLiteral("/mnt/ext1/applications/koreader/settings.reader.lua")));
     const QString book = luaString(settings, QStringLiteral("lastfile"));
@@ -500,20 +502,117 @@ void Launcher::launch(const QString &id)
     startApp(e.value("path").toString(), e.value("args").toStringList(), e.value("title").toString());
 }
 
-void Launcher::openPlanner(const QString &view, const QDate &date)
+void Launcher::startWithArgs(const QString &id, const QStringList &args, bool takeover)
 {
-    const QVariantMap e = appEntry(QStringLiteral("planner"));
+    const QVariantMap e = appEntry(id);
     if (e.isEmpty())
         return;
-    if (isRunning(QStringLiteral("planner"))) {
-        // Arguments would not reach a running planner (it is only brought to the front).
-        launch(QStringLiteral("planner"));
+    if (!takeover && isRunning(id)) {
+        // Arguments would not reach a running app (it is only brought to the front).
+        launch(id);
         return;
     }
+    startApp(e.value("path").toString(), args, e.value("title").toString());
+}
+
+void Launcher::openPlanner(const QString &view, const QDate &date)
+{
     QStringList args{QStringLiteral("--view"), view};
     if (date.isValid())
         args << QStringLiteral("--date") << date.toString(Qt::ISODate);
-    startApp(e.value("path").toString(), args, e.value("title").toString());
+    // The planner (76b2aa6) makes a running copy quit, so a new start always applies its options.
+    startWithArgs(QStringLiteral("planner"), args, true);
+}
+
+void Launcher::openPlannerTask(const QString &taskId)
+{
+    startWithArgs(QStringLiteral("planner"), {QStringLiteral("--view"), QStringLiteral("tasks"),
+                                              QStringLiteral("--task"), taskId}, true);
+}
+
+void Launcher::openNotebook(const QString &path)
+{
+    startWithArgs(QStringLiteral("notes"), {QStringLiteral("--open"), path});
+}
+
+void Launcher::newNotebook()
+{
+    startWithArgs(QStringLiteral("notes"), {QStringLiteral("--new")});
+}
+
+// Notebooks: directories under /mnt/ext1/Notes with notebook.json (nested folders allowed;
+// the top-level Export/ holds PDF exports).
+void Launcher::refreshNotebooks()
+{
+    const QString base = QStringLiteral("/mnt/ext1/Notes");
+    QVariantList out;
+    std::function<void(const QString &, int)> scan = [&](const QString &dir, int depth) {
+        const QFileInfoList entries = QDir(dev(dir)).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
+        for (const QFileInfo &fi : entries) {
+            const QString path = dir + QLatin1Char('/') + fi.fileName();
+            if (depth == 0 && fi.fileName() == QLatin1String("Export"))
+                continue;
+            QFile f(fi.absoluteFilePath() + QStringLiteral("/notebook.json"));
+            if (f.open(QIODevice::ReadOnly)) {
+                const QJsonObject o = QJsonDocument::fromJson(f.read(1 << 20)).object();
+                QString folder = dir.mid(base.size() + 1);
+                const QString thumb = fi.absoluteFilePath() + QStringLiteral("/thumb.png");
+                out << QVariantMap{
+                    {"title", o.value("title").toString(fi.fileName())},
+                    {"path", path},
+                    {"folder", folder},
+                    {"modified", o.value("modified_ms").toDouble(QFileInfo(f).lastModified().toMSecsSinceEpoch())},
+                    {"pages", o.value("pages").toArray().size()},
+                    {"thumb", QFileInfo::exists(thumb) ? QUrl::fromLocalFile(thumb).toString()
+                                                         + QStringLiteral("?") + QString::number(QFileInfo(thumb).lastModified().toSecsSinceEpoch())
+                                                       : QString()},
+                };
+            } else if (depth < 8) {
+                scan(path, depth + 1);
+            }
+        }
+    };
+    scan(base, 0);
+    std::sort(out.begin(), out.end(), [](const QVariant &a, const QVariant &b) {
+        return a.toMap().value("modified").toDouble() > b.toMap().value("modified").toDouble();
+    });
+    if (out != m_notebooks) {
+        m_notebooks = out;
+        emit notebooksChanged();
+    }
+}
+
+bool Launcher::saveHome(int columns, int rows, const QVariantList &items)
+{
+    QJsonArray arr;
+    for (const QVariant &v : items) {
+        const QVariantMap m = v.toMap();
+        QJsonObject o;
+        if (m.contains("widget"))
+            o.insert("widget", m.value("widget").toString());
+        else
+            o.insert("app", m.value("id").toString());
+        o.insert("col", m.value("col").toInt());
+        o.insert("row", m.value("row").toInt());
+        o.insert("cols", m.value("cols").toInt());
+        o.insert("rows", m.value("rows").toInt());
+        arr.append(o);
+    }
+    qInfo() << "home layout ->" << columns << "x" << rows << arr.size() << "items";
+    const bool ok = editConfig([&](QJsonObject &cfg) {
+        cfg.insert("home", QJsonObject{{"columns", qBound(1, columns, 8)}, {"rows", qBound(1, rows, 12)}, {"items", arr}});
+    });
+    setStatus(ok ? QStringLiteral("Home screen saved") : QStringLiteral("Could not save the home screen"));
+    return ok;
+}
+
+bool Launcher::setDock(const QStringList &ids)
+{
+    qInfo() << "dock ->" << ids;
+    const bool ok = editConfig([&](QJsonObject &cfg) { cfg.insert("dock", QJsonArray::fromStringList(ids)); });
+    if (!ok)
+        setStatus(QStringLiteral("Could not save the dock"));
+    return ok;
 }
 
 void Launcher::openLastBook()
