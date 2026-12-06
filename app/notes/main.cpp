@@ -31,6 +31,8 @@
 #include "notesbackend.h"
 #include "pagecanvas.h"
 #include <QQuickImageProvider>
+#include <QLocalServer>
+#include <QLocalSocket>
 
 // "image://thumb/<page index>/<revision>": page thumbnails for the overview.
 // Synchronous (GUI thread), because the notebook is not thread safe.
@@ -176,7 +178,41 @@ int main(int argc, char *argv[]) {
 
     qmlRegisterType<PageCanvas>("InkNotes", 1, 0, "PageCanvas");
     qmlRegisterUncreatableType<NotesBackend>("InkNotes", 1, 0, "NotesBackend", QStringLiteral("use 'notes'"));
+    // Single instance. InkView's NewTask does not start a second copy (or pass
+    // new arguments) while the app runs, so a new start, or the launcher, asks
+    // the running copy to save and quit over the local socket "inkpad-notes".
+    {
+        QLocalSocket other;
+        other.connectToServer(QStringLiteral("inkpad-notes"));
+        if (other.waitForConnected(500)) {
+            qInfo() << "asking the running copy to quit";
+            other.write("quit\n");
+            other.waitForBytesWritten(500);
+            other.waitForDisconnected(3000);
+        }
+    }
     NotesBackend backend;
+    QLocalServer instanceServer;
+    QLocalServer::removeServer(QStringLiteral("inkpad-notes"));  // stale socket after a crash
+    if (!instanceServer.listen(QStringLiteral("inkpad-notes")))
+        qWarning() << "single-instance socket:" << instanceServer.errorString();
+    QObject::connect(&instanceServer, &QLocalServer::newConnection, &app, [&instanceServer, &backend] {
+        while (QLocalSocket *s = instanceServer.nextPendingConnection()) {
+            QObject::connect(s, &QLocalSocket::disconnected, s, &QObject::deleteLater);
+            QObject::connect(s, &QLocalSocket::readyRead, s, [s, &backend] {
+                while (s->canReadLine()) {
+                    if (s->readLine().trimmed() == "quit") {
+                        qInfo() << "quit requested by another start";
+                        if (backend.isOpen()) backend.closeNotebook();  // saves
+                        QCoreApplication::quit();
+                    }
+                }
+            });
+        }
+    });
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &backend, [&backend] {
+        if (backend.isOpen()) backend.closeNotebook();
+    });
 
     QQmlApplicationEngine engine;
     engine.addImportPath(QStringLiteral("/ebrmain/qml"));

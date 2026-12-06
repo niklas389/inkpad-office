@@ -28,6 +28,7 @@ Log: `inkpad-office/notes.log`.
 - Planner links (lasso, then Link): a calendar day or an open task from the planner's `cache/tasks.json`. A chip next to the strokes opens the planner with `--view day --date D` or `--view tasks --task <id>` (InkView `NewTask`); a finger or pen tap shorter than 0.8 s counts. Links are stored per page in `notebook.json` ("links").
 - PDF import (Library, Import PDF): lists PDFs on `/mnt/ext1` (`INKNOTES_PDF_ROOT`), copies the file into a new notebook as `source.pdf`, one page per PDF page (width 1404, height from the PDF). Pages are rendered with Qt PDF (device `libQt6Pdf`) and multiplied under the ink. Export of such notebooks rasterises at 200 dpi.
 - Command line (for the launcher): `--open <notebook folder>`, `--new [<library folder>]`. Saving writes `thumb.png` (300 px wide, page last worked on).
+- Single instance: a new start (or the launcher) connects to the local socket `inkpad-notes` and sends `quit\n`; the running copy saves and quits, so `--open`/`--new` always apply. Normal quit saves too.
 - Crash reports: on a fatal signal, `notes.log` gets the fault address, PC, LR and code pointers from the stack as `module+offset` (the binary exports its symbols for this).
 
 ## Build

@@ -22,11 +22,11 @@ CORE = ../../core
 
 DEFS     = -DQT_NO_DEBUG -DQT_CORE_LIB -DQT_GUI_LIB -DQT_QML_LIB -DQT_QUICK_LIB
 CXXFLAGS = -std=c++17 -O2 -fPIC -march=armv7-a -mfpu=neon -mfloat-abi=hard -Wall -Wextra \
-           $(DEFS) -I$(QINC) -I$(QINC)/QtCore -I$(QINC)/QtGui -I$(QINC)/QtQml -I$(QINC)/QtQuick -I$(QINC)/QtTest -I$(QINC)/QtPdf \
+           $(DEFS) -I$(QINC) -I$(QINC)/QtCore -I$(QINC)/QtGui -I$(QINC)/QtQml -I$(QINC)/QtQuick -I$(QINC)/QtTest -I$(QINC)/QtPdf -I$(QINC)/QtNetwork \
            -I$(CORE)/include -I. -Ibuild
 LDFLAGS  = -pie -rdynamic -L$(DLIB) -Wl,-rpath-link,$(DLIB) -Wl,--allow-shlib-undefined \
            -Wl,--as-needed -Wl,--hash-style=gnu
-LIBS     = -lQt6Pdf -lQt6Test -lQt6Quick -lQt6Qml -lQt6Gui -lQt6Core -Wl,--no-as-needed -linkview -Wl,--as-needed
+LIBS     = -lQt6Network -lQt6Pdf -lQt6Test -lQt6Quick -lQt6Qml -lQt6Gui -lQt6Core -Wl,--no-as-needed -linkview -Wl,--as-needed
 
 CORE_SRC = $(wildcard $(CORE)/src/*.cpp)
 APP_SRC  = main.cpp notesbackend.cpp pagecanvas.cpp inkbridge.cpp themeicons.cpp pdfpages.cpp
