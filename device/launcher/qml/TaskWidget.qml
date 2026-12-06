@@ -70,11 +70,12 @@ Rectangle {
             anchors { left: parent.left; top: parent.top; bottom: parent.bottom; right: syncBtn.left }
             onClicked: launcher.openPlanner("tasks", new Date())
         }
-        SmallButton {
+        IconButton {
             id: syncBtn
             anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-            text: taskStore.busy ? "Syncing" : "Update"
-            enabled: taskStore.configured && !taskStore.busy
+            icon: "refresh"
+            busy: taskStore.busy
+            enabled: taskStore.configured
             onClicked: taskStore.sync()
         }
     }

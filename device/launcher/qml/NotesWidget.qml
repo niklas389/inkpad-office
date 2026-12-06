@@ -35,10 +35,10 @@ Rectangle {
             anchors { left: parent.left; top: parent.top; bottom: parent.bottom; right: newBtn.left }
             onClicked: launcher.launch("notes")
         }
-        SmallButton {
+        IconButton {   // new notebook
             id: newBtn
             anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-            text: "New notebook"
+            icon: "plus"
             onClicked: launcher.newNotebook()
         }
     }

@@ -214,7 +214,7 @@ Item {
             onClicked: ed.iconRequested(ed.entryOf(actions.it.id))
         }
         SmallButton {
-            visible: actions.it !== null && actions.it.widget === "weather"
+            visible: actions.it !== null && (actions.it.widget === "weather" || actions.it.widget === "calendar")
             text: "Settings…"
             onClicked: ed.settingsRequested(actions.it.widget)
         }

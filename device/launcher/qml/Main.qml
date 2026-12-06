@@ -26,6 +26,8 @@ Window {
     property var editDock: []            // dock entries while editing
     property int dockSel: -1
     property bool weatherSettings: false
+    property bool weatherDetails: false
+    property string widgetSettings: ""   // widget whose settings are open (calendar)
 
     function startEditing() {
         closeOverlays()
@@ -65,6 +67,8 @@ Window {
         if (initialPage === "editadd") editor.addCell = { col: 3, row: 5 }
         if (initialPage === "editdock") dockSel = 1
         if (initialPage === "weather") { weatherSettings = true; weather.search("Frankfurt") }
+        if (initialPage === "weatherdetails") weatherDetails = true
+        if (initialPage === "calsettings") { startEditing(); widgetSettings = "calendar" }
         if (initialPage === "edittest") {   // development aid: scripted edits, then save
             const log = m => console.log("edittest: " + m)
             log("items " + editor.items.length + " grid " + editor.columns + "x" + editor.rows)
@@ -180,12 +184,16 @@ Window {
                 }
             }
             Component { id: readingComp; ReadingCard {} }
-            Component { id: calendarComp; CalendarWidget {} }
+            Component { id: calendarComp; CalendarWidget { onSettingsRequested: root.widgetSettings = "calendar" } }
             Component { id: tasksComp; TaskWidget {} }
             Component { id: notesComp; NotesWidget {} }
             Component { id: analogComp; ClockWidget { analog: true } }
             Component { id: digitalComp; ClockWidget { analog: false } }
-            Component { id: weatherComp; WeatherWidget { onSettingsRequested: root.weatherSettings = true } }
+            Component {
+                id: weatherComp
+                // tap: details once a place is set, else the settings
+                WeatherWidget { onSettingsRequested: weather.configured ? root.weatherDetails = true : root.weatherSettings = true }
+            }
             Component {
                 id: appComp
                 Tile {
@@ -253,7 +261,10 @@ Window {
             visible: root.editing
             dockSelected: root.dockSel >= 0
             onIconRequested: entry => { root.menuApp = entry; root.picker = "icon" }
-            onSettingsRequested: widget => { if (widget === "weather") root.weatherSettings = true }
+            onSettingsRequested: widget => {
+                if (widget === "weather") root.weatherSettings = true
+                else root.widgetSettings = widget
+            }
             onDockAppPicked: entry => {
                 if (root.editDock.some(e => e.id === entry.id)) { launcher.notify(entry.title + " is already in the dock"); return }
                 root.editDock = root.editDock.concat([entry])
@@ -594,7 +605,24 @@ Window {
         }
     }
 
-    // Weather settings (M5): from the weather widget or "Settings…" in the editor
+    // Weather details (M6): full page above the dock
+    WeatherDetails {
+        visible: root.weatherDetails
+        anchors { left: parent.left; right: parent.right; top: parent.top; bottom: dock.top; margins: root.pad; bottomMargin: 16 }
+        onClosed: root.weatherDetails = false
+        onSettingsRequested: root.weatherSettings = true
+    }
+
+    // Widget settings (M6): calendar range
+    MouseArea { anchors.fill: parent; visible: root.widgetSettings !== ""; onClicked: root.widgetSettings = "" }
+    WidgetSettings {
+        visible: root.widgetSettings !== ""
+        widget: root.widgetSettings
+        anchors { left: parent.left; right: parent.right; top: parent.top; margins: root.pad; topMargin: 160 }
+        onClosed: root.widgetSettings = ""
+    }
+
+    // Weather settings (M5): from the weather details, the widget or "Settings…" in the editor
     MouseArea { anchors.fill: parent; visible: root.weatherSettings; onClicked: {} }
     WeatherSettings {
         visible: root.weatherSettings

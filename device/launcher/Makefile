@@ -40,7 +40,7 @@ build/gen/moc_%.cpp: src/%.h
 	@mkdir -p $(dir $@)
 	$(MOC) $(QT_INCS) $< -o $@
 
-build/gen/qrc_launcher.cpp: launcher.qrc $(wildcard qml/*.qml) $(wildcard icons/*.png icons/weather/*.png icons/tags/*.svg)
+build/gen/qrc_launcher.cpp: launcher.qrc $(wildcard qml/*.qml) $(wildcard icons/*.png icons/weather/*.png icons/tags/*.svg icons/ui/*.png)
 	@mkdir -p build/gen
 	$(RCC) --compress-algo zlib -name launcher launcher.qrc -o $@  # device Qt has no zstd
 

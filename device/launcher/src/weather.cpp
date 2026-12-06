@@ -72,15 +72,20 @@ void Weather::refresh()
     QUrlQuery q;
     q.addQueryItem(QStringLiteral("latitude"), QString::number(m_lat.toDouble(), 'f', 4));
     q.addQueryItem(QStringLiteral("longitude"), QString::number(m_lon.toDouble(), 'f', 4));
-    q.addQueryItem(QStringLiteral("current"), QStringLiteral("temperature_2m,weather_code,wind_speed_10m,is_day"));
-    q.addQueryItem(QStringLiteral("hourly"), QStringLiteral("temperature_2m,weather_code,is_day"));
-    q.addQueryItem(QStringLiteral("daily"), QStringLiteral("weather_code,temperature_2m_max,temperature_2m_min"));
+    q.addQueryItem(QStringLiteral("current"), QStringLiteral("temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,"
+                                                             "wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl,"
+                                                             "precipitation,cloud_cover,visibility,is_day"));
+    q.addQueryItem(QStringLiteral("hourly"), QStringLiteral("temperature_2m,weather_code,is_day,precipitation_probability"));
+    q.addQueryItem(QStringLiteral("daily"), QStringLiteral("weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,"
+                                                           "uv_index_max,precipitation_sum,precipitation_probability_max,"
+                                                           "wind_speed_10m_max"));
     q.addQueryItem(QStringLiteral("forecast_days"), QStringLiteral("7"));
     q.addQueryItem(QStringLiteral("forecast_hours"), QStringLiteral("24"));
     q.addQueryItem(QStringLiteral("timezone"), QStringLiteral("auto"));
     if (m_units == QLatin1String("fahrenheit")) {
         q.addQueryItem(QStringLiteral("temperature_unit"), QStringLiteral("fahrenheit"));
         q.addQueryItem(QStringLiteral("wind_speed_unit"), QStringLiteral("mph"));
+        q.addQueryItem(QStringLiteral("precipitation_unit"), QStringLiteral("inch"));
     }
     url.setQuery(q);
     QNetworkRequest req(url);
@@ -128,7 +133,19 @@ bool Weather::apply(const QByteArray &json)
         return false;
     const int code = cur.value(QStringLiteral("weather_code")).toInt();
     const bool day = cur.value(QStringLiteral("is_day")).toInt(1) == 1;
+    auto num = [](const QJsonObject &o, const char *k) {
+        const QJsonValue v = o.value(QLatin1String(k));
+        return v.isDouble() ? QVariant(v.toDouble()) : QVariant();
+    };
     m_current = {
+        {QStringLiteral("feelsLike"), num(cur, "apparent_temperature")},
+        {QStringLiteral("humidity"), num(cur, "relative_humidity_2m")},
+        {QStringLiteral("windDirection"), num(cur, "wind_direction_10m")},
+        {QStringLiteral("gusts"), num(cur, "wind_gusts_10m")},
+        {QStringLiteral("pressure"), num(cur, "pressure_msl")},
+        {QStringLiteral("precipitation"), num(cur, "precipitation")},
+        {QStringLiteral("cloudCover"), num(cur, "cloud_cover")},
+        {QStringLiteral("visibility"), num(cur, "visibility")},
         {QStringLiteral("temperature"), cur.value(QStringLiteral("temperature_2m")).toDouble()},
         {QStringLiteral("code"), code},
         {QStringLiteral("isDay"), day},
@@ -142,6 +159,7 @@ bool Weather::apply(const QByteArray &json)
     const QJsonArray htemp = h.value(QStringLiteral("temperature_2m")).toArray();
     const QJsonArray hcode = h.value(QStringLiteral("weather_code")).toArray();
     const QJsonArray hday = h.value(QStringLiteral("is_day")).toArray();
+    const QJsonArray hprob = h.value(QStringLiteral("precipitation_probability")).toArray();
     for (int i = 0; i < ht.size(); ++i) {
         const int c = hcode.at(i).toInt();
         m_hourly << QVariantMap{
@@ -149,6 +167,7 @@ bool Weather::apply(const QByteArray &json)
             {QStringLiteral("temperature"), htemp.at(i).toDouble()},
             {QStringLiteral("code"), c},
             {QStringLiteral("icon"), codeIcon(c, hday.at(i).toInt(1) == 1)},
+            {QStringLiteral("rainChance"), hprob.at(i).isDouble() ? QVariant(hprob.at(i).toDouble()) : QVariant()},
         };
     }
     m_daily.clear();
@@ -157,6 +176,11 @@ bool Weather::apply(const QByteArray &json)
     const QJsonArray dmax = d.value(QStringLiteral("temperature_2m_max")).toArray();
     const QJsonArray dmin = d.value(QStringLiteral("temperature_2m_min")).toArray();
     const QJsonArray dcode = d.value(QStringLiteral("weather_code")).toArray();
+    auto at = [&d](const char *k, int i) {
+        const QJsonValue v = d.value(QLatin1String(k)).toArray().at(i);
+        return v.isDouble() ? QVariant(v.toDouble())
+             : v.isString() ? QVariant(QDateTime::fromString(v.toString(), Qt::ISODate)) : QVariant();
+    };
     for (int i = 0; i < dt.size(); ++i) {
         const int c = dcode.at(i).toInt();
         m_daily << QVariantMap{
@@ -166,6 +190,12 @@ bool Weather::apply(const QByteArray &json)
             {QStringLiteral("code"), c},
             {QStringLiteral("icon"), codeIcon(c, true)},
             {QStringLiteral("text"), codeText(c)},
+            {QStringLiteral("sunrise"), at("sunrise", i)},
+            {QStringLiteral("sunset"), at("sunset", i)},
+            {QStringLiteral("uv"), at("uv_index_max", i)},
+            {QStringLiteral("rain"), at("precipitation_sum", i)},
+            {QStringLiteral("rainChance"), at("precipitation_probability_max", i)},
+            {QStringLiteral("windMax"), at("wind_speed_10m_max", i)},
         };
     }
     return true;

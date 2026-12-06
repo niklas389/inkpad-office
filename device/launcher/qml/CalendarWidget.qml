@@ -4,6 +4,7 @@ import QtQuick
 // Range 1, 2 or 7 days (saved in the config), update button, tap an event to open the planner.
 Rectangle {
     id: w
+    signal settingsRequested()
     border.color: "black"; border.width: 3; radius: 12
     clip: true
 
@@ -43,33 +44,24 @@ Rectangle {
         height: 64
         Text {
             id: calTitle
-            anchors { left: parent.left; verticalCenter: parent.verticalCenter }
-            visible: header.width - buttons.width >= implicitWidth + 12
-            text: "Calendar"; font.pixelSize: 34; font.bold: true
+            anchors { left: parent.left; right: refreshBtn.left; rightMargin: 12; verticalCenter: parent.verticalCenter }
+            text: w.days === 1 ? "Today" : w.days === 2 ? "Calendar · 2 days" : "Calendar · 7 days"
+            font.pixelSize: 34; font.bold: true; elide: Text.ElideRight
             font.underline: titleMa.pressed
         }
         MouseArea {   // header: open the planner (day view for 1 day, else week view)
             id: titleMa
-            anchors { left: parent.left; top: parent.top; bottom: parent.bottom; right: buttons.left }
+            anchors { left: parent.left; top: parent.top; bottom: parent.bottom; right: refreshBtn.left }
             onClicked: launcher.openPlanner(w.days === 1 ? "day" : "week", new Date())
+            onPressAndHold: w.settingsRequested()   // hold the title: widget settings
         }
-        Row {
-            id: buttons
+        IconButton {   // range (1, 2, 7 days): Edit home screen > Settings…
+            id: refreshBtn
             anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-            spacing: 10
-            Repeater {
-                model: [1, 2, 7]
-                SmallButton {
-                    text: modelData === 1 ? "1 day" : modelData + " days"
-                    selected: w.days === modelData
-                    onClicked: if (!selected) launcher.setCalendarDays(modelData)
-                }
-            }
-            SmallButton {
-                text: calendarStore.busy ? "Updating" : "Update"
-                enabled: calendarStore.configured && !calendarStore.busy
-                onClicked: calendarStore.refresh()
-            }
+            icon: "refresh"
+            busy: calendarStore.busy
+            enabled: calendarStore.configured
+            onClicked: calendarStore.refresh()
         }
     }
     Rectangle {

@@ -40,6 +40,17 @@ If the dock is still covered by the status bar, set `"bottom_inset"` (pixels) in
 - The home page is a grid set by `home` in the config (see `config/inkpad-launcher.json.example`).
 - `launcher.log` is recreated within a second if it is deleted.
 
+## M6: weather details, compact widget headers
+
+- Tapping the weather widget opens a details page (current conditions with feels-like,
+  high/low; next hours with rain chance; 7 days with temperature range bars; wind,
+  humidity, UV, precipitation, pressure/visibility, sunrise/sunset). Its gear button opens
+  the weather settings; before a place is set the widget opens the settings directly.
+- Widget headers: update = round refresh icon, Notes "new notebook" = plus icon. The
+  calendar's range buttons moved to its settings (hold the calendar title, or Edit home
+  screen > select the calendar > Settings…); the title says "Today" / "Calendar · N days".
+- Icons: `icons/make-ui-icons.py` (thin-line, black and `_white` variants).
+
 ## M5: taps, status line, clock and weather
 
 - Taps on calendar events open the Planner's day view with the event
