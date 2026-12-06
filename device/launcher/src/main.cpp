@@ -431,6 +431,13 @@ int main(int argc, char *argv[])
     // M1.7: the stock home sends MSG_START_SERVICES (0x600) once, after its first frame
     // (bookshelf.app 0x1a980, iv_ipc_cmd). Without it monitor never starts taskmgr.app,
     // and the home gesture's global request goes to task 0 (M1.4-M1.6 kernel logs).
+    // M6.2: global gestures as the stock home sets them (task switcher on swipe up + hold).
+    if (!qEnvironmentVariableIsSet("LAUNCHER_NO_GESTURES")) {
+        iv_global_gesture_set_state(0, 1);
+        iv_global_gesture_set_state(1, 1);
+        iv_global_gesture_set_action(1, 3);
+        qInfo() << "global gestures set (0:on, 1:on action 3)";
+    }
     QTimer::singleShot(500, &app, [] {
         iv_ipc_cmd(0x600, 0);
         qInfo() << "MSG_START_SERVICES sent";

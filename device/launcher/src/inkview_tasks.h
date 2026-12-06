@@ -27,3 +27,10 @@ typedef struct ibitmap_s {
 ibitmap *GetResource(const char *name, ibitmap *deflt);
 }
 #endif
+
+// Global gestures (libinkview, process-local table of 2 entries {state, action, ...}).
+// The stock home sets them right after InitInkview (bookshelf.app 0x84338):
+// state(0,1), state(1,1), action(1,3). M6.2: gesture 1 = swipe up and hold, action 3 =
+// task manager (inferred, not confirmed).
+extern "C" void iv_global_gesture_set_state(int gesture, int state);
+extern "C" void iv_global_gesture_set_action(int gesture, int action);

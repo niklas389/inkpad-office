@@ -142,3 +142,13 @@ Screenshot on a PC, with a copy of the device folders under `<root>`:
 ```sh
 LAUNCHER_ROOT=<root> QT_QPA_PLATFORM=offscreen LAUNCHER_SCREENSHOT=home.png ./build/host/inkpad-launcher
 ```
+
+## M6.2: apps open in front, task switcher gesture
+
+- Apps started with arguments (calendar event, task, day view, notebook) are now started
+  with `TASK_MAKEACTIVE` (0x80). Before, the device started them in the background
+  (`register_task ... []` in the log), so a tap on an event seemed to do nothing.
+- At start the launcher enables the global gestures the way the stock home screen does
+  (`iv_global_gesture_set_state(0,1)`, `(1,1)`, `iv_global_gesture_set_action(1,3)`),
+  meant to bring back the task switcher (swipe up and hold). Set `LAUNCHER_NO_GESTURES=1`
+  to skip this.

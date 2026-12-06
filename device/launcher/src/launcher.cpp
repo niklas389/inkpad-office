@@ -716,7 +716,9 @@ void Launcher::startApp(const QString &path, const QStringList &args, const QStr
             argv << b.data();
         argv << nullptr;
         const QByteArray name = title.toLocal8Bit();
-        const int rc = NewTask(p.constData(), argv.data(), appname.constData(), name.constData(), nullptr, 0);
+        // M6.2: TASK_MAKEACTIVE (0x80, value from monitor.app's flag table). Without it the
+        // app starts in the background (log: register_task ... []), so taps seemed to do nothing.
+        const int rc = NewTask(p.constData(), argv.data(), appname.constData(), name.constData(), nullptr, 0x80);
         qInfo() << "  NewTask ->" << rc;
         if (rc < 0)
             setStatus(QStringLiteral("Could not start %1 (error %2)").arg(title).arg(rc));
