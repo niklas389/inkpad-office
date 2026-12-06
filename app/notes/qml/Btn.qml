@@ -26,6 +26,7 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         anchors.verticalCenterOffset: caption.text !== "" ? -9 : 0
         opacity: b.enabledLook ? 1 : 0.3
+        onStatusChanged: if (status === Image.Error) console.warn("icon failed to load:", source)
     }
     Text {
         id: caption
