@@ -26,6 +26,7 @@ D = {
  'folder':    '<path d="M6 12 H18 L22 16 H42 V38 H6 Z"/>',
  'notebook':  '<path d="M12 6 H32 L38 12 V42 H12 Z"/><path d="M32 6 V12 H38"/>',
  'move':      '<path d="M6 12 H18 L22 16 H42 V38 H6 Z"/><path d="M16 27 H32 M26 21 L32 27 L26 33"/>',
+ 'home':      '<path d="M6 24 L24 8 L42 24"/><path d="M11 20 V40 H20 V29 H28 V40 H37 V20"/>',
  'library':   '<path d="M8 8 H18 V40 H8 Z M22 8 H32 V40 H22 Z"/><path d="M34 10 L42 8 L46 38 L38 40 Z"/>',
 }
 here = os.path.dirname(os.path.abspath(__file__))

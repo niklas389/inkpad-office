@@ -19,6 +19,7 @@ struct ibitmap_s *GetResource(const char *name, const struct ibitmap_s *deflt);
 // checked against /ebrmain/themes/Line.pbt; a leading '>' mirrors the image).
 static const QHash<QString, QStringList> &themeNames() {
     static const QHash<QString, QStringList> m = {
+        {"home", {"home"}},
         {"library", {"back"}},
         {"undo", {"pen_undo"}},
         {"redo", {"pen_redo"}},

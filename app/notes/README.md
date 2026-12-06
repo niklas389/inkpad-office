@@ -30,6 +30,7 @@ Log: `inkpad-office/notes.log`.
 - Command line (for the launcher): `--open <notebook folder>`, `--new [<library folder>]`. Saving writes `thumb.png` (300 px wide, page last worked on).
 - Single instance: a new start (or the launcher) connects to the local socket `inkpad-notes` and sends `quit\n`; the running copy saves and quits, so `--open`/`--new` always apply. Normal quit saves too.
 - Remembered settings (`/mnt/ext1/inkpad-office/notes.ini`, `INKNOTES_SETTINGS`): last tool, size per tool, last eraser, and the template last picked, which new notebooks start with.
+- House button (top left, theme icon `home`): saves, remembers the open notebook (`state/last_notebook` in notes.ini) and quits, so the system shows the home screen; the next start without arguments reopens that notebook.
 - Crash reports: on a fatal signal, `notes.log` gets the fault address, PC, LR and code pointers from the stack as `module+offset` (the binary exports its symbols for this).
 
 ## Build

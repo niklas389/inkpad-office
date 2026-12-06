@@ -251,6 +251,13 @@ int main(int argc, char *argv[]) {
     //   --new [<folder>]           new notebook in that library folder (top level if omitted)
     {
         const QStringList args = app.arguments();
+        // back from the home screen: reopen the notebook that was open
+        if (!args.contains(QLatin1String("--open")) && !args.contains(QLatin1String("--new")) &&
+            !qEnvironmentVariableIsSet("INKNOTES_OPEN") && !backend.lastNotebook().isEmpty()) {
+            const QString nb = backend.lastNotebook();
+            backend.openFolder(QFileInfo(nb).path());
+            backend.openNotebook(nb);
+        }
         for (int i = 1; i < args.size(); i++) {
             if (args[i] == QLatin1String("--open") && i + 1 < args.size()) {
                 const QString nb = args[++i];

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <functional>
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -263,6 +264,21 @@ void NotesBackend::openNotebook(const QString &folder) {
     emit pageChanged();
     emit historyChanged();
     emit selectionChanged();
+}
+
+void NotesBackend::goHome() {
+    QSettings st(settingsFile(), QSettings::IniFormat);
+    st.setValue(QStringLiteral("state/last_notebook"), m_nb ? m_folder : QString());
+    st.sync();
+    if (m_nb) save();
+    qInfo() << "home button";
+    QCoreApplication::quit();  // the system shows the home screen when the app ends
+}
+
+QString NotesBackend::lastNotebook() const {
+    QSettings st(settingsFile(), QSettings::IniFormat);
+    const QString f = st.value(QStringLiteral("state/last_notebook")).toString();
+    return !f.isEmpty() && QFile::exists(f + QStringLiteral("/notebook.json")) ? f : QString();
 }
 
 void NotesBackend::closeNotebook() {

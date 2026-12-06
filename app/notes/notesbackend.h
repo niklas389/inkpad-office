@@ -67,6 +67,8 @@ public:
     Q_INVOKABLE void createNotebook(const QString &title);
     Q_INVOKABLE void openNotebook(const QString &folder);
     Q_INVOKABLE void closeNotebook();
+    Q_INVOKABLE void goHome();             // house button: save, remember the open notebook, quit
+    QString lastNotebook() const;          // notebook open when the house button was used
     Q_INVOKABLE void deleteNotebook(const QString &folder);
     Q_INVOKABLE void openFolder(const QString &path);
     Q_INVOKABLE void upFolder();
