@@ -13,6 +13,8 @@ Rectangle {
     readonly property bool hasData: cur.temperature !== undefined
     readonly property string unit: weather.units === "fahrenheit" ? "°F" : "°C"
     readonly property bool wide: width > 420
+    // "list": days as rows (default); "columns": days side by side under the hours
+    readonly property bool columns: launcher.widgetOptions.weather_style === "columns"
     function deg(v) { return Math.round(v) + "°" }
 
     MouseArea { anchors.fill: parent; onClicked: w.settingsRequested() }
@@ -90,10 +92,30 @@ Rectangle {
         }
     }
 
-    // next days
+    // next days as columns
+    Row {
+        id: dayCols
+        visible: w.columns && weather.configured && w.hasData && w.height >= 330
+        anchors { left: parent.left; right: parent.right; top: hours.bottom; topMargin: 18; leftMargin: 20; rightMargin: 20 }
+        readonly property int n: Math.min(weather.daily.length, w.wide ? 7 : 4)
+        Repeater {
+            model: weather.daily.slice(0, dayCols.n)
+            Column {
+                width: dayCols.width / Math.max(1, dayCols.n)
+                spacing: 2
+                Rectangle { width: parent.width - 8; height: 2; color: "black"; anchors.horizontalCenter: parent.horizontalCenter }
+                Text { anchors.horizontalCenter: parent.horizontalCenter; topPadding: 6; text: index === 0 ? "Today" : Qt.formatDate(modelData.date, "ddd"); font.pixelSize: 22; font.bold: index === 0 }
+                Image { anchors.horizontalCenter: parent.horizontalCenter; width: 48; height: 48; source: "qrc:/launcher/weather/" + modelData.icon + ".png"; sourceSize: Qt.size(96, 96); smooth: true }
+                Text { anchors.horizontalCenter: parent.horizontalCenter; text: w.deg(modelData.max); font.pixelSize: 26; font.bold: true }
+                Text { anchors.horizontalCenter: parent.horizontalCenter; text: w.deg(modelData.min); font.pixelSize: 22; color: "#444" }
+            }
+        }
+    }
+
+    // next days as rows
     Column {
         id: days
-        visible: weather.configured && w.hasData && w.height >= 330
+        visible: !w.columns && weather.configured && w.hasData && w.height >= 330
         anchors { left: parent.left; right: parent.right; top: hours.bottom; bottom: footer.top; topMargin: 16; leftMargin: 20; rightMargin: 20 }
         clip: true
         Rectangle { width: parent.width; height: 2; color: "black" }
@@ -130,8 +152,11 @@ Rectangle {
     Text {
         id: footer
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 16 }
+        // in the column style only if it fits under the days (an error always shows)
         visible: weather.configured && w.height >= 250
+                 && (!w.columns || !dayCols.visible || weather.error !== "" || dayCols.y + dayCols.height + 44 < w.height)
         height: visible ? 28 : 0
+        Rectangle { anchors.fill: parent; anchors.margins: -4; color: "white"; z: -1; visible: w.columns }
         elide: Text.ElideRight
         text: weather.error !== "" ? weather.error
               : weather.busy ? "Updating…"

@@ -7,6 +7,8 @@ Rectangle {
     id: page
     signal closed()
     signal settingsRequested()
+    property string sub: ""          // sub-view: "", "sun", "air", "rain"
+    onVisibleChanged: if (!visible) sub = ""
     color: "white"
 
     readonly property var cur: weather.current
@@ -55,7 +57,7 @@ Rectangle {
             spacing: 16
             IconButton { icon: "refresh"; busy: weather.busy; onClicked: weather.refresh() }
             IconButton { icon: "settings"; onClicked: page.settingsRequested() }
-            SmallButton { height: 60; radius: 30; text: "Close"; onClicked: page.closed() }
+            SmallButton { height: 60; radius: 30; text: page.sub !== "" ? "Back" : "Close"; onClicked: page.sub !== "" ? page.sub = "" : page.closed() }
         }
     }
 
@@ -66,9 +68,15 @@ Rectangle {
         font.pixelSize: 32; color: "#444"
     }
 
+    WeatherSubView {
+        anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: parent.bottom; topMargin: 20 }
+        visible: page.hasData && page.sub !== ""
+        kind: page.sub
+    }
+
     Flickable {
         anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: parent.bottom; topMargin: 20 }
-        visible: page.hasData
+        visible: page.hasData && page.sub === ""
         contentHeight: body.height
         clip: true
         boundsBehavior: Flickable.StopAtBounds
@@ -202,22 +210,31 @@ Rectangle {
                 readonly property real tileW: (width - 2 * spacing) / 3
                 Repeater {
                     model: [
-                        { icon: "wind", label: "Wind",
+                        { icon: "wind", label: "Wind", view: "",
                           value: page.cur.wind !== undefined ? Math.round(page.cur.wind) + (page.fahrenheit ? " mph" : " km/h") : "–",
                           sub: page.compass(page.cur.windDirection) + (page.cur.gusts ? "  ·  gusts " + Math.round(page.cur.gusts) : "") },
-                        { icon: "humidity", label: "Humidity",
+                        { icon: "humidity", label: "Humidity", view: "",
                           value: page.cur.humidity !== undefined ? Math.round(page.cur.humidity) + " %" : "–",
-                          sub: page.cur.cloudCover !== undefined ? "Clouds " + Math.round(page.cur.cloudCover) + " %" : "" },
-                        { icon: "uv", label: "UV index",
+                          sub: page.cur.dewPoint !== undefined ? "Dew point " + page.deg(page.cur.dewPoint) : "" },
+                        { icon: "uv", label: "UV index", view: "sun",
                           value: page.today.uv !== undefined ? Math.round(page.today.uv) : "–",
                           sub: page.uvLabel(page.today.uv) },
-                        { icon: "rain", label: "Precipitation",
+                        { icon: "rain", label: "Precipitation", view: "rain",
                           value: page.today.rain !== undefined ? (Math.round(page.today.rain * 10) / 10) + (page.fahrenheit ? " in" : " mm") : "–",
                           sub: page.today.rainChance !== undefined ? Math.round(page.today.rainChance) + " % chance today" : "" },
-                        { icon: "pressure", label: "Pressure",
+                        { icon: "pressure", label: "Pressure", view: "",
                           value: page.cur.pressure !== undefined ? Math.round(page.cur.pressure) + " hPa" : "–",
-                          sub: page.cur.visibility !== undefined ? "Visibility " + Math.round(page.cur.visibility / 1000) + " km" : "" },
-                        { icon: "sunrise", label: "Sun",
+                          sub: "at sea level" },
+                        { icon: "visibility", label: "Visibility", view: "",
+                          value: page.cur.visibility !== undefined ? Math.round(page.cur.visibility / 1000) + " km" : "–",
+                          sub: page.cur.cloudCover !== undefined ? "Clouds " + Math.round(page.cur.cloudCover) + " %" : "" },
+                        { icon: "thermometer", label: "Feels like", view: "",
+                          value: page.deg(page.cur.feelsLike),
+                          sub: "Actual " + page.deg(page.cur.temperature) },
+                        { icon: "humidity", label: "Air quality", view: "air",
+                          value: weather.air.europeanAqi !== undefined ? Math.round(weather.air.europeanAqi) : "–",
+                          sub: weather.air.label || "European AQI" },
+                        { icon: "sunrise", label: "Sun", view: "sun",
                           value: page.today.sunrise ? Qt.formatTime(page.today.sunrise, "hh:mm") : "–",
                           sub: page.today.sunset ? "Sunset " + Qt.formatTime(page.today.sunset, "hh:mm") : "" }
                     ]
@@ -235,6 +252,13 @@ Rectangle {
                             Text { text: modelData.value; font.pixelSize: 40; font.bold: true }
                             Text { width: parent.width; text: modelData.sub; font.pixelSize: 22; color: "#333"; elide: Text.ElideRight }
                         }
+                        Text {   // has a sub-view
+                            visible: modelData.view !== ""
+                            anchors { right: parent.right; top: parent.top; margins: 14 }
+                            text: "›"; font.pixelSize: 40; font.bold: true
+                        }
+                        color: tileMa.pressed && modelData.view !== "" ? "#dddddd" : "white"
+                        MouseArea { id: tileMa; anchors.fill: parent; enabled: modelData.view !== ""; onClicked: page.sub = modelData.view }
                     }
                 }
             }

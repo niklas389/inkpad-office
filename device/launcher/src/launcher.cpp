@@ -279,6 +279,7 @@ void Launcher::reload()
     m_showReading = widgets.value("continue_reading").toBool(true);
     const int days = widgets.value("calendar_days").toInt(1);
     m_calendarDays = (days == 2 || days == 7) ? days : 1;
+    m_widgetOptions = widgets.toVariantMap();
 
     m_bottomInset = cfg.value("bottom_inset").toInt(-1);
 
@@ -808,6 +809,16 @@ bool Launcher::setBootApp(const QString &id)
         setStatus(id.isEmpty() ? QStringLiteral("No app at boot")
                                : QStringLiteral("%1 starts at boot").arg(title(id)));
     return ok;
+}
+
+bool Launcher::setWidgetOption(const QString &key, const QVariant &value)
+{
+    qInfo() << "widget option" << key << "->" << value;
+    return editConfig([&](QJsonObject &cfg) {
+        QJsonObject w = cfg.value("widgets").toObject();
+        w.insert(key, QJsonValue::fromVariant(value));
+        cfg.insert("widgets", w);
+    });
 }
 
 bool Launcher::setCalendarDays(int days)

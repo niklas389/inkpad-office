@@ -36,6 +36,12 @@ Rectangle {
             SmallButton { text: "°F, mph"; selected: weather.units === "fahrenheit"; onClicked: launcher.setWeather("", 0, 0, "fahrenheit") }
             SmallButton { text: weather.busy ? "Updating…" : "Update now"; enabled: weather.configured && !weather.busy; onClicked: weather.refresh() }
         }
+        Row {
+            spacing: 16
+            Text { anchors.verticalCenter: parent.verticalCenter; text: "Widget"; font.pixelSize: 28 }
+            SmallButton { text: "Days as rows"; selected: launcher.widgetOptions.weather_style !== "columns"; onClicked: launcher.setWidgetOption("weather_style", "list") }
+            SmallButton { text: "Days as columns"; selected: launcher.widgetOptions.weather_style === "columns"; onClicked: launcher.setWidgetOption("weather_style", "columns") }
+        }
         Text {
             visible: weather.error !== ""
             width: parent.width; wrapMode: Text.Wrap

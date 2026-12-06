@@ -39,6 +39,9 @@ void Weather::reloadConfig()
         m_current.clear();
         m_hourly.clear();
         m_daily.clear();
+        m_air.clear();
+        m_airHourly.clear();
+        QFile::remove(m_cacheFile + QStringLiteral(".air"));
         m_updated = QDateTime();
         if (configured())
             QTimer::singleShot(0, this, &Weather::refresh);
@@ -57,6 +60,9 @@ void Weather::loadCache()
         || o.value(QStringLiteral("longitude")).toDouble() != m_lon.toDouble()
         || o.value(QStringLiteral("units")).toString() != m_units)
         return;
+    QFile air(m_cacheFile + QStringLiteral(".air"));
+    if (air.open(QIODevice::ReadOnly))
+        applyAir(air.readAll());
     if (apply(QJsonDocument(o.value(QStringLiteral("forecast")).toObject()).toJson()))
         m_updated = QDateTime::fromString(o.value(QStringLiteral("fetched")).toString(), Qt::ISODate);
     emit changed();
@@ -68,14 +74,15 @@ void Weather::refresh()
         return;
     m_busy = true;
     emit changed();
+    refreshAir();
     QUrl url(QStringLiteral("https://api.open-meteo.com/v1/forecast"));
     QUrlQuery q;
     q.addQueryItem(QStringLiteral("latitude"), QString::number(m_lat.toDouble(), 'f', 4));
     q.addQueryItem(QStringLiteral("longitude"), QString::number(m_lon.toDouble(), 'f', 4));
     q.addQueryItem(QStringLiteral("current"), QStringLiteral("temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,"
                                                              "wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl,"
-                                                             "precipitation,cloud_cover,visibility,is_day"));
-    q.addQueryItem(QStringLiteral("hourly"), QStringLiteral("temperature_2m,weather_code,is_day,precipitation_probability"));
+                                                             "precipitation,cloud_cover,visibility,dew_point_2m,is_day"));
+    q.addQueryItem(QStringLiteral("hourly"), QStringLiteral("temperature_2m,weather_code,is_day,precipitation_probability,uv_index"));
     q.addQueryItem(QStringLiteral("daily"), QStringLiteral("weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,"
                                                            "uv_index_max,precipitation_sum,precipitation_probability_max,"
                                                            "wind_speed_10m_max"));
@@ -140,6 +147,7 @@ bool Weather::apply(const QByteArray &json)
     m_current = {
         {QStringLiteral("feelsLike"), num(cur, "apparent_temperature")},
         {QStringLiteral("humidity"), num(cur, "relative_humidity_2m")},
+        {QStringLiteral("dewPoint"), num(cur, "dew_point_2m")},
         {QStringLiteral("windDirection"), num(cur, "wind_direction_10m")},
         {QStringLiteral("gusts"), num(cur, "wind_gusts_10m")},
         {QStringLiteral("pressure"), num(cur, "pressure_msl")},
@@ -168,6 +176,8 @@ bool Weather::apply(const QByteArray &json)
             {QStringLiteral("code"), c},
             {QStringLiteral("icon"), codeIcon(c, hday.at(i).toInt(1) == 1)},
             {QStringLiteral("rainChance"), hprob.at(i).isDouble() ? QVariant(hprob.at(i).toDouble()) : QVariant()},
+            {QStringLiteral("uv"), h.value(QStringLiteral("uv_index")).toArray().at(i).isDouble()
+                                       ? QVariant(h.value(QStringLiteral("uv_index")).toArray().at(i).toDouble()) : QVariant()},
         };
     }
     m_daily.clear();
@@ -285,4 +295,69 @@ QString Weather::codeIcon(int c, bool day)
     if (c >= 95) return QStringLiteral("thunder");
     if (c >= 51) return QStringLiteral("rain");
     return QStringLiteral("cloudy");
+}
+
+// Air quality: separate Open-Meteo API; cached next to the forecast (<cache>.air).
+void Weather::refreshAir()
+{
+    QUrl url(QStringLiteral("https://air-quality-api.open-meteo.com/v1/air-quality"));
+    QUrlQuery q;
+    q.addQueryItem(QStringLiteral("latitude"), QString::number(m_lat.toDouble(), 'f', 4));
+    q.addQueryItem(QStringLiteral("longitude"), QString::number(m_lon.toDouble(), 'f', 4));
+    q.addQueryItem(QStringLiteral("current"), QStringLiteral("european_aqi,us_aqi,pm2_5,pm10,nitrogen_dioxide,ozone,sulphur_dioxide,carbon_monoxide"));
+    q.addQueryItem(QStringLiteral("hourly"), QStringLiteral("european_aqi"));
+    q.addQueryItem(QStringLiteral("forecast_hours"), QStringLiteral("24"));
+    q.addQueryItem(QStringLiteral("timezone"), QStringLiteral("auto"));
+    url.setQuery(q);
+    QNetworkRequest req(url);
+    req.setTransferTimeout(30000);
+    QNetworkReply *r = m_net.get(req);
+    connect(r, &QNetworkReply::finished, this, [this, r] {
+        r->deleteLater();
+        const QByteArray body = r->readAll();
+        if (r->error() != QNetworkReply::NoError) {
+            qWarning() << "air quality update failed:" << r->errorString();
+            return;
+        }
+        if (applyAir(body)) {
+            QSaveFile out(m_cacheFile + QStringLiteral(".air"));
+            if (out.open(QIODevice::WriteOnly)) {
+                out.write(body);
+                out.commit();
+            }
+            emit changed();
+        }
+    });
+}
+
+bool Weather::applyAir(const QByteArray &json)
+{
+    const QJsonObject o = QJsonDocument::fromJson(json).object();
+    const QJsonObject c = o.value(QStringLiteral("current")).toObject();
+    if (c.isEmpty())
+        return false;
+    auto num = [&c](const char *k) {
+        const QJsonValue v = c.value(QLatin1String(k));
+        return v.isDouble() ? QVariant(v.toDouble()) : QVariant();
+    };
+    const double aqi = c.value(QStringLiteral("european_aqi")).toDouble(-1);
+    // European AQI bands
+    const QString label = aqi < 0 ? QString() : aqi <= 20 ? QStringLiteral("Good") : aqi <= 40 ? QStringLiteral("Fair")
+                        : aqi <= 60 ? QStringLiteral("Moderate") : aqi <= 80 ? QStringLiteral("Poor")
+                        : aqi <= 100 ? QStringLiteral("Very poor") : QStringLiteral("Extremely poor");
+    m_air = {
+        {QStringLiteral("europeanAqi"), num("european_aqi")}, {QStringLiteral("usAqi"), num("us_aqi")},
+        {QStringLiteral("pm2_5"), num("pm2_5")}, {QStringLiteral("pm10"), num("pm10")},
+        {QStringLiteral("no2"), num("nitrogen_dioxide")}, {QStringLiteral("o3"), num("ozone")},
+        {QStringLiteral("so2"), num("sulphur_dioxide")}, {QStringLiteral("co"), num("carbon_monoxide")},
+        {QStringLiteral("label"), label},
+    };
+    m_airHourly.clear();
+    const QJsonObject h = o.value(QStringLiteral("hourly")).toObject();
+    const QJsonArray t = h.value(QStringLiteral("time")).toArray();
+    const QJsonArray a = h.value(QStringLiteral("european_aqi")).toArray();
+    for (int i = 0; i < t.size(); ++i)
+        m_airHourly << QVariantMap{{QStringLiteral("time"), QDateTime::fromString(t.at(i).toString(), Qt::ISODate)},
+                                   {QStringLiteral("aqi"), a.at(i).isDouble() ? QVariant(a.at(i).toDouble()) : QVariant()}};
+    return true;
 }

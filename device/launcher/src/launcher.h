@@ -22,6 +22,8 @@ class Launcher : public QObject
     Q_PROPERTY(QVariantMap continueReading READ continueReading NOTIFY readingChanged)
     Q_PROPERTY(bool showContinueReading READ showContinueReading NOTIFY changed)
     Q_PROPERTY(int calendarDays READ calendarDays NOTIFY changed)
+    // "widgets" object of the config (e.g. weather_style: "list" | "columns")
+    Q_PROPERTY(QVariantMap widgetOptions READ widgetOptions NOTIFY changed)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
     // Home page grid (M2): columns x rows cells; items carry col,row,cols,rows and either
     // "widget" (continue_reading, calendar, tasks) or an app entry ("id","title").
@@ -50,6 +52,7 @@ public:
     QVariantMap continueReading() const { return m_reading; }
     bool showContinueReading() const { return m_showReading; }
     int calendarDays() const { return m_calendarDays; }
+    QVariantMap widgetOptions() const { return m_widgetOptions; }
     QString status() const { return m_status; }
     int bottomInset() const { return m_bottomInset; }   // -1 = automatic
     int homeColumns() const { return m_homeColumns; }
@@ -86,6 +89,7 @@ public:
     Q_INVOKABLE bool setHidden(const QString &id, bool hidden);   // writes the config file
     Q_INVOKABLE bool setBootApp(const QString &id);               // "" = none
     Q_INVOKABLE bool setCalendarDays(int days);                   // 1, 2 or 7
+    Q_INVOKABLE bool setWidgetOption(const QString &key, const QVariant &value);
     Q_INVOKABLE QStringList iconFiles() const;
     Q_INVOKABLE QString iconUrl(const QString &file) const;      // file:// URL for a picker thumbnail                    // PNGs in iconDir (no pressed variants)
     Q_INVOKABLE bool setIcon(const QString &id, const QString &file);   // "" = back to default
@@ -117,6 +121,7 @@ private:
     int m_columns = 4;
     bool m_showReading = true;
     int m_calendarDays = 1;
+    QVariantMap m_widgetOptions;
     int m_bottomInset = -1;
     QVariantMap decorate(QVariantMap e) const;   // adds icon fields
     QImage themeIcon(const QString &name);

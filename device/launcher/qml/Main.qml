@@ -68,6 +68,7 @@ Window {
         if (initialPage === "editdock") dockSel = 1
         if (initialPage === "weather") { weatherSettings = true; weather.search("Frankfurt") }
         if (initialPage === "weatherdetails") weatherDetails = true
+        if (initialPage.startsWith("weathersub-")) { weatherDetails = true; weatherPage.sub = initialPage.substring(11) }
         if (initialPage === "calsettings") { startEditing(); widgetSettings = "calendar" }
         if (initialPage === "edittest") {   // development aid: scripted edits, then save
             const log = m => console.log("edittest: " + m)
@@ -607,6 +608,7 @@ Window {
 
     // Weather details (M6): full page above the dock
     WeatherDetails {
+        id: weatherPage
         visible: root.weatherDetails
         anchors { left: parent.left; right: parent.right; top: parent.top; bottom: dock.top; margins: root.pad; bottomMargin: 16 }
         onClosed: root.weatherDetails = false

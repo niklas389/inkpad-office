@@ -20,6 +20,9 @@ class Weather : public QObject
     Q_PROPERTY(QVariantMap current READ current NOTIFY changed)
     Q_PROPERTY(QVariantList hourly READ hourly NOTIFY changed)   // [{time, temperature, code, icon}]
     Q_PROPERTY(QVariantList daily READ daily NOTIFY changed)     // [{date, max, min, code, icon, text}]
+    // Air quality (M6.1): {europeanAqi, usAqi, pm2_5, pm10, no2, o3, so2, co, label}; hourly [{time, aqi}]
+    Q_PROPERTY(QVariantMap air READ air NOTIFY changed)
+    Q_PROPERTY(QVariantList airHourly READ airHourly NOTIFY changed)
     Q_PROPERTY(QDateTime updated READ updated NOTIFY changed)
     Q_PROPERTY(QString error READ error NOTIFY changed)          // last problem, empty if fine
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
@@ -36,6 +39,8 @@ public:
     QString units() const { return m_units; }
     QVariantMap current() const { return m_current; }
     QVariantList hourly() const { return m_hourly; }
+    QVariantMap air() const { return m_air; }
+    QVariantList airHourly() const { return m_airHourly; }
     QVariantList daily() const { return m_daily; }
     QDateTime updated() const { return m_updated; }
     QString error() const { return m_error; }
@@ -66,6 +71,10 @@ private:
     QVariant m_lat, m_lon;
     QVariantMap m_current;
     QVariantList m_hourly, m_daily;
+    QVariantMap m_air;
+    QVariantList m_airHourly;
+    void refreshAir();
+    bool applyAir(const QByteArray &json);
     QDateTime m_updated;
     QString m_error;
     bool m_busy = false;

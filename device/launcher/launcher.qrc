@@ -64,6 +64,7 @@
         <file alias="ui/wind_white.png">icons/ui/wind_white.png</file>
         <file alias="IconButton.qml">qml/IconButton.qml</file>
         <file alias="WeatherDetails.qml">qml/WeatherDetails.qml</file>
+        <file alias="WeatherSubView.qml">qml/WeatherSubView.qml</file>
         <file alias="WidgetSettings.qml">qml/WidgetSettings.qml</file>
         <file alias="icons/notes.png">icons/notes.png</file>
         <file alias="icons/notes_pressed.png">icons/notes_pressed.png</file>

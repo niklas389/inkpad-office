@@ -40,6 +40,17 @@ If the dock is still covered by the status bar, set `"bottom_inset"` (pixels) in
 - The home page is a grid set by `home` in the config (see `config/inkpad-launcher.json.example`).
 - `launcher.log` is recreated within a second if it is deleted.
 
+## M6.1: weather sub-views and a column style
+
+- Details page tiles with "›" open sub-views: Sun (sun path with the current position,
+  daylight left, UV index by hour, sunrise/sunset of the week), Air quality (European
+  AQI with scale, US AQI, PM2.5/PM10/NO2/O3/SO2/CO, next 24 h; Open-Meteo air quality
+  API, cached in `weather-cache.json.air`) and Precipitation (rain chance by hour,
+  amounts by day). Nine tiles: wind, humidity (dew point), UV, precipitation, pressure,
+  visibility, feels like, air quality, sun.
+- Weather widget style (weather settings > Widget): days as rows (default) or as
+  columns under the hours (`widgets.weather_style`: "list" | "columns").
+
 ## M6: weather details, compact widget headers
 
 - Tapping the weather widget opens a details page (current conditions with feels-like,
