@@ -86,6 +86,12 @@ Build 6 runs and draws. Five fixes were needed, all now in `device/probe`:
 | 5 | Runs, screen blank, "QPainter::begin: Paint device returned engine == 0" | `visibility: Window.FullScreen` without a size gives no drawable surface | `width: Screen.width; height: Screen.height`, as in `calendar.app`'s root `Window` |
 | 6 | Works | | |
 
-Measured: window 1404x1872, 227 dpi, frames rendered on demand. Input arrives only as `TouchBegin/TouchEnd` from one device, `touch_screen` (type TouchScreen, pointer Finger, pressure 1 or 0); no tablet events. If the pen was used in the test, Qt cannot tell pen from finger through this plugin (to be confirmed).
+Measured: window 1404x1872, 227 dpi, frames rendered on demand. Input arrives only as `TouchBegin/TouchEnd` from one device, `touch_screen` (type TouchScreen, pointer Finger, pressure 1 or 0); no tablet events. Confirmed by the user's test with pen and finger: **Qt cannot tell the pen from a finger** through the `pocketbook2` plugin (no pressure, no tablet events).
+
+User observations: HTTPS test succeeded (TLS and certificate trust work). Strokes appear while drawing but **very slowly** with the QML `Canvas` path, much slower than a raw InkView test app using `DynamicUpdateBW`/`PartialUpdateBW`.
+
+Consequences:
+- Calendar and task UI: Qt/QML is suitable (taps, scrolling, text).
+- Handwriting: needs a native ink layer (raw input device for pen pressure and palm rejection, InkView fast update modes), not QML `Canvas`. Relevant for any handwritten input in the planner and for the notes app.
 
 The startup recipe for every future app on this device is the one in `device/probe/main.cpp` and the root `Window` in `Main.qml`.
