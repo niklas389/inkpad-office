@@ -316,6 +316,14 @@ QVariantList TaskStore::lists() const
     return out;
 }
 
+QVariantMap TaskStore::taskById(const QString &taskId) const
+{
+    for (const Task &t : m_tasks)
+        if (t.id == taskId && t.pending != Pending::Delete)
+            return toMap(t);
+    return {};
+}
+
 QVariantMap TaskStore::toMap(const Task &t) const
 {
     return {

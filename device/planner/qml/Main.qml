@@ -27,7 +27,15 @@ Window {
     function t(s) { return Strings.tr(uiLocale, s); }
     function refreshAll() { calendar.refresh(); tasks.sync(); }
     // PLANNER_VIEW=newtask opens the task editor (used for screenshots).
-    Component.onCompleted: if (view === "newtask") { view = "tasks"; newTask("", root.dayStart(anchor)); }
+    // --task <id>: open that task (from a link in the notes app).
+    Component.onCompleted: {
+        if (view === "newtask") { view = "tasks"; newTask("", root.dayStart(anchor)); }
+        if (startTask !== "") {
+            const t = tasks.taskById(startTask);
+            view = "tasks";
+            if (t.id !== undefined) { taskList = t.listId; editing = t; }
+        }
+    }
     function newTask(listId, due) {
         editing = { id: "", listId: listId || taskList || (tasks.lists.length ? tasks.lists[0].id : ""),
                     title: "", notes: "", hasDue: !!due, due: due || null };

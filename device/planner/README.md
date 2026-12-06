@@ -36,7 +36,9 @@ Files on the device (`applications/inkpad-planner/`): `config.ini`, `cache/proto
 ## Start options
 
 `inkpad-planner.app --view day|week|month|tasks --date YYYY-MM-DD` opens a view on a date
-(the home screen widgets use this). The launcher shares `cache/tasks.json` and the calendar
+(the home screen widgets use this); `--task <id>` opens a task (id as in `cache/tasks.json`;
+links from the notes app). Starting the planner while it runs asks the running copy to
+quit, so the new options apply. The launcher shares `cache/tasks.json` and the calendar
 caches; both programs reread them before changing tasks and when they come to the front.
 
 ## Build and test

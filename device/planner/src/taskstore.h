@@ -49,6 +49,8 @@ public:
     Q_INVOKABLE QVariantList countsPerDay(const QDate &from, int days) const;
 
     // `due` is a date (from QML: a Date, or null for none).
+    // One task as a map (see tasksOf), or an empty map if the id is unknown.
+    Q_INVOKABLE QVariantMap taskById(const QString &taskId) const;
     Q_INVOKABLE QString add(const QString &listId, const QString &title, const QVariant &due);
     Q_INVOKABLE void setCompleted(const QString &taskId, bool completed);
     Q_INVOKABLE void update(const QString &taskId, const QString &title, const QString &notes,

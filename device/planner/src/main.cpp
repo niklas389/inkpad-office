@@ -12,6 +12,8 @@
 #include <QSettings>
 #include <QGuiApplication>
 #include <QImage>
+#include <QLocalServer>
+#include <QLocalSocket>
 #include <QMutex>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -73,6 +75,35 @@ int main(int argc, char *argv[])
     g_platformHandler = qInstallMessageHandler(logHandler);
     qInfo() << "---- planner start, platform" << QGuiApplication::platformName();
 
+    // One planner at a time. A new start (for example from a home screen widget or a
+    // link in the notes app, with other --view/--date/--task options) asks a running
+    // planner to quit and then takes over, so its options always apply. Tasks are
+    // saved on every change, so quitting loses nothing.
+    const QString instanceName = QStringLiteral("inkpad-planner");
+    {
+        QLocalSocket other;
+        other.connectToServer(instanceName);
+        if (other.waitForConnected(500)) {
+            other.write("quit\n");
+            other.waitForBytesWritten(500);
+            other.waitForDisconnected(3000);
+            qInfo() << "asked the running planner to quit";
+        }
+    }
+    QLocalServer instanceServer;
+    QLocalServer::removeServer(instanceName); // stale socket after a crash
+    if (!instanceServer.listen(instanceName))
+        qWarning() << "single-instance socket unavailable:" << instanceServer.errorString();
+    QObject::connect(&instanceServer, &QLocalServer::newConnection, &app, [&instanceServer] {
+        QLocalSocket *c = instanceServer.nextPendingConnection();
+        QObject::connect(c, &QLocalSocket::readyRead, c, [c] {
+            if (c->readAll().startsWith("quit")) {
+                qInfo() << "another planner started; quitting";
+                QCoreApplication::quit();
+            }
+        });
+    });
+
     CalendarStore calendar(dataDir);
     TaskStore tasks(dataDir);
 
@@ -97,14 +128,18 @@ int main(int argc, char *argv[])
     // the launcher's widgets), else PLANNER_VIEW / PLANNER_DATE, else week view of today.
     QString startView = qEnvironmentVariable("PLANNER_VIEW", QStringLiteral("week"));
     QString startDateText = qEnvironmentVariable("PLANNER_DATE");
+    QString startTask; // --task <id from cache/tasks.json>: open that task in the editor
     const QStringList args = app.arguments();
     for (int i = 1; i + 1 < args.size(); ++i) {
         if (args[i] == QLatin1String("--view"))
             startView = args[++i];
         else if (args[i] == QLatin1String("--date"))
             startDateText = args[++i];
+        else if (args[i] == QLatin1String("--task"))
+            startTask = args[++i];
     }
     const QDate startDay = QDate::fromString(startDateText, Qt::ISODate);
+    engine.rootContext()->setContextProperty(QStringLiteral("startTask"), startTask);
     engine.rootContext()->setContextProperty(QStringLiteral("startView"), startView);
     engine.rootContext()->setContextProperty(
         QStringLiteral("startDate"),
