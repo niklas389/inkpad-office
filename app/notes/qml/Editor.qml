@@ -105,7 +105,6 @@ Item {
             Btn { icon: "template"; text: "Template"; onClicked: picker.visible = true }
             Btn { icon: "trash"; text: "Delete page"; onClicked: notes.deletePage() }
             Btn { icon: "export"; text: "Export PDF"; onClicked: notes.exportPdf() }
-            Btn { text: canvas.fastInk ? "Fast ink: on" : "Fast ink: off"; onClicked: canvas.fastInk = !canvas.fastInk }
         }
         Text {
             anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
