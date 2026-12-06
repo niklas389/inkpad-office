@@ -408,27 +408,22 @@ void Launcher::setStatus(const QString &s)
     emit statusChanged();
 }
 
-// Adds or removes id in the config's "hidden" list and rewrites the file. Other keys
-// are kept; JSON formatting is not.
-bool Launcher::setHidden(const QString &id, bool hidden)
+// Reads the config file, applies change, writes it back atomically. Other keys are
+// kept; JSON formatting is not.
+bool Launcher::editConfig(const std::function<void(QJsonObject &)> &change)
 {
     QJsonObject cfg;
     QFile in(dev(m_configPath));
     if (in.open(QIODevice::ReadOnly)) {
-        QJsonParseError err;
-        const auto doc = QJsonDocument::fromJson(in.readAll(), &err);
-        if (!doc.isObject() && in.size() > 0) {
+        const QByteArray data = in.readAll();
+        const auto doc = QJsonDocument::fromJson(data);
+        if (!doc.isObject() && !data.trimmed().isEmpty()) {
             setStatus(QStringLiteral("Config file is invalid; not changed"));
             return false;
         }
         cfg = doc.object();
-        in.close();
     }
-    QStringList list = toStringList(cfg.value("hidden"), {});
-    list.removeAll(id);
-    if (hidden)
-        list << id;
-    cfg.insert("hidden", QJsonArray::fromStringList(list));
+    change(cfg);
     QSaveFile out(dev(m_configPath));
     if (!out.open(QIODevice::WriteOnly)) {
         setStatus(QStringLiteral("Cannot write config: %1").arg(out.errorString()));
@@ -439,7 +434,28 @@ bool Launcher::setHidden(const QString &id, bool hidden)
         setStatus(QStringLiteral("Cannot write config: %1").arg(out.errorString()));
         return false;
     }
-    qInfo() << (hidden ? "hidden" : "shown") << id;
     reload();
     return true;
+}
+
+bool Launcher::setHidden(const QString &id, bool hidden)
+{
+    qInfo() << (hidden ? "hide" : "show") << id;
+    return editConfig([&](QJsonObject &cfg) {
+        QStringList list = toStringList(cfg.value("hidden"), {});
+        list.removeAll(id);
+        if (hidden)
+            list << id;
+        cfg.insert("hidden", QJsonArray::fromStringList(list));
+    });
+}
+
+bool Launcher::setBootApp(const QString &id)
+{
+    qInfo() << "boot app ->" << id;
+    const bool ok = editConfig([&](QJsonObject &cfg) { cfg.insert("boot_app", id); });
+    if (ok)
+        setStatus(id.isEmpty() ? QStringLiteral("No app at boot")
+                               : QStringLiteral("%1 starts at boot").arg(title(id)));
+    return ok;
 }

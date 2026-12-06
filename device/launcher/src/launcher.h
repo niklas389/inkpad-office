@@ -6,6 +6,8 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+#include <functional>
+
 class Launcher : public QObject
 {
     Q_OBJECT
@@ -23,6 +25,7 @@ class Launcher : public QObject
     Q_PROPERTY(int homeRows READ homeRows NOTIFY changed)
     Q_PROPERTY(QVariantList homeItems READ homeItems NOTIFY changed)
     Q_PROPERTY(bool showDate READ showDate NOTIFY changed)
+    Q_PROPERTY(QString bootApp READ bootApp NOTIFY changed)
     // All apps including hidden ones; each entry has "hidden".
     Q_PROPERTY(QVariantList allAppsWithHidden READ allAppsWithHidden NOTIFY changed)
 
@@ -50,6 +53,7 @@ public:
     Q_INVOKABLE void launch(const QString &id);
     Q_INVOKABLE void openLastBook();
     Q_INVOKABLE bool setHidden(const QString &id, bool hidden);   // writes the config file
+    Q_INVOKABLE bool setBootApp(const QString &id);               // "" = none
     Q_INVOKABLE bool isRunning(const QString &id) const;   // app has a task
     Q_INVOKABLE void notify(const QString &s) { setStatus(s); }
     QString title(const QString &id) const { return m_apps.value(id).value("title").toString(); }
@@ -66,6 +70,7 @@ private:
     void discoverApps();
     void startApp(const QString &path, const QStringList &args, const QString &title);
     void setStatus(const QString &s);
+    bool editConfig(const std::function<void(QJsonObject &)> &change);
     QString dev(const QString &p) const { return m_root + p; } // test root prefix
 
     QString m_configPath, m_root;

@@ -219,6 +219,8 @@ int main(int argc, char *argv[])
     engine.rootContext()->setContextProperty(QStringLiteral("windowWidth"), screen.width());
     engine.rootContext()->setContextProperty(QStringLiteral("windowHeight"), screen.height());
     engine.rootContext()->setContextProperty(QStringLiteral("launcher"), &launcher);
+    // Tests: LAUNCHER_PAGE=apps|hidden|settings opens that page (screenshots).
+    engine.rootContext()->setContextProperty(QStringLiteral("initialPage"), qEnvironmentVariable("LAUNCHER_PAGE"));
 
     // Space taken by the system status bar at the bottom: InkView's PanelHeight(),
     // or the part of the screen Qt reports as unavailable; a config value overrides both.

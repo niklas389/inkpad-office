@@ -16,7 +16,13 @@ Window {
     property bool showAll: false
     property bool showHidden: false
     property bool menuOpen: false
+    property bool showSettings: false
     property date today: new Date()
+    Component.onCompleted: {
+        showSettings = initialPage === "settings"
+        showHidden = initialPage === "hidden"
+        showAll = initialPage === "apps" || showHidden
+    }
 
     Timer {   // date only (the system status bar shows the time); checked hourly
         interval: 3600000; running: launcher.showDate; repeat: true
@@ -30,10 +36,11 @@ Window {
         height: 72
         Text {
             anchors { left: parent.left; verticalCenter: parent.verticalCenter }
-            visible: launcher.showDate || root.showAll
-            text: root.showAll ? (root.showHidden ? "All apps (hold to show or hide)" : "All apps")
-                               : Qt.formatDate(root.today, "dddd, d MMMM")
-            font.pixelSize: 40; font.bold: root.showAll
+            visible: launcher.showDate || root.showAll || root.showSettings
+            text: root.showSettings ? "Launcher settings"
+                : root.showAll ? (root.showHidden ? "Tap to show or hide apps" : "All apps")
+                : Qt.formatDate(root.today, "dddd, d MMMM")
+            font.pixelSize: 40; font.bold: root.showAll || root.showSettings
         }
         Rectangle {
             anchors { right: parent.right; verticalCenter: parent.verticalCenter }
@@ -61,7 +68,7 @@ Window {
         Item {
             id: home
             anchors.fill: parent
-            visible: !root.showAll
+            visible: !root.showAll && !root.showSettings
             readonly property real cellW: (width - (launcher.homeColumns - 1) * root.gap) / launcher.homeColumns
             readonly property real cellH: (height - (launcher.homeRows - 1) * root.gap) / launcher.homeRows
 
@@ -102,7 +109,7 @@ Window {
         Grid {
             id: allGrid
             anchors.fill: parent
-            visible: root.showAll
+            visible: root.showAll && !root.showSettings
             columns: 4
             spacing: 20
             readonly property real cell: (width - (columns - 1) * spacing) / columns
@@ -121,6 +128,42 @@ Window {
                         launcher.launch(modelData.id)
                     }
                     onPressAndHold: launcher.setHidden(modelData.id, !(modelData.hidden === true))
+                }
+            }
+        }
+
+        // ---------------- launcher settings ----------------
+        Column {
+            id: settingsPage
+            anchors.fill: parent
+            visible: root.showSettings
+            spacing: 20
+            Text { text: "Start at boot"; font.pixelSize: 34; font.bold: true }
+            Text {
+                width: parent.width; wrapMode: Text.Wrap
+                text: "This app opens when the device starts. If it fails right away it is tried once more."
+                font.pixelSize: 26; color: "#444"
+            }
+            Grid {
+                id: bootGrid
+                width: parent.width
+                columns: 3
+                spacing: 16
+                readonly property real cell: (width - (columns - 1) * spacing) / columns
+                Tile {
+                    width: bootGrid.cell; height: 110; fontSize: 30
+                    label: "None"
+                    inverted: launcher.bootApp === ""
+                    onClicked: launcher.setBootApp("")
+                }
+                Repeater {
+                    model: launcher.allApps
+                    Tile {
+                        width: bootGrid.cell; height: 110; fontSize: 30
+                        label: modelData.title
+                        inverted: launcher.bootApp === modelData.id
+                        onClicked: launcher.setBootApp(modelData.id)
+                    }
                 }
             }
         }
@@ -162,6 +205,7 @@ Window {
                     inverted: modelData.id === "apps" && root.showAll
                     onClicked: {
                         root.menuOpen = false
+                        root.showSettings = false
                         if (modelData.id === "apps") { root.showAll = !root.showAll; root.showHidden = false; return }
                         root.showAll = false
                         launcher.launch(modelData.id)
@@ -199,7 +243,11 @@ Window {
             }
             MenuItem {
                 label: root.showHidden ? "Done showing hidden apps" : "Show or hide apps"
-                onTriggered: { root.showHidden = !root.showHidden; root.showAll = root.showHidden || root.showAll }
+                onTriggered: { root.showSettings = false; root.showHidden = !root.showHidden; root.showAll = root.showHidden || root.showAll }
+            }
+            MenuItem {
+                label: root.showSettings ? "Close settings" : "Launcher settings"
+                onTriggered: { root.showSettings = !root.showSettings; root.showHidden = false }
             }
             MenuItem {
                 label: "Reload configuration"
