@@ -96,6 +96,44 @@ static bool tooManyStarts(const QString &file)
     return loop;
 }
 
+// Pressed icons are a light square with a dark circle. Make the light area
+// connected to the image border transparent, so the corners do not show on
+// a dark tile (the All apps button in its "Home" state).
+static QImage clearOuterBackground(const QImage &src)
+{
+    QImage img = src.convertToFormat(QImage::Format_ARGB32);
+    const int w = img.width(), h = img.height();
+    if (w == 0 || h == 0)
+        return img;
+    auto light = [&](int x, int y) {
+        const QRgb c = img.pixel(x, y);
+        return qAlpha(c) > 0 && qGray(c) >= 160;
+    };
+    QList<QPoint> stack;
+    for (int x = 0; x < w; ++x) { stack << QPoint(x, 0) << QPoint(x, h - 1); }
+    for (int y = 0; y < h; ++y) { stack << QPoint(0, y) << QPoint(w - 1, y); }
+    while (!stack.isEmpty()) {
+        const QPoint p = stack.takeLast();
+        if (p.x() < 0 || p.y() < 0 || p.x() >= w || p.y() >= h)
+            continue;
+        const QRgb c = img.pixel(p);
+        if (qAlpha(c) == 0)
+            continue;
+        if (!light(p.x(), p.y())) {
+            // Anti-aliased edge of the circle: grey = white blended with black.
+            // Turn it into partly transparent black, so no light ring remains.
+            const int g = qGray(c);
+            if (g > 24)
+                img.setPixel(p, qRgba(0, 0, 0, 255 - g));
+            continue;
+        }
+        img.setPixel(p, qRgba(0, 0, 0, 0));
+        stack << QPoint(p.x() + 1, p.y()) << QPoint(p.x() - 1, p.y())
+              << QPoint(p.x(), p.y() + 1) << QPoint(p.x(), p.y() - 1);
+    }
+    return img;
+}
+
 // image://icons/<app id>/normal|pressed?<rev>
 class IconProvider : public QQuickImageProvider
 {
@@ -105,7 +143,10 @@ public:
     {
         const QString path = id.section('?', 0, 0);
         const QString app = path.section('/', 0, -2);
-        QImage img = m_l->icon(app, path.endsWith(QLatin1String("/pressed")));
+        const bool pressed = path.endsWith(QLatin1String("/pressed"));
+        QImage img = m_l->icon(app, pressed);
+        if (pressed && !img.isNull())
+            img = clearOuterBackground(img);
         if (!img.isNull() && requested.isValid())
             img = img.scaled(requested, Qt::KeepAspectRatio, Qt::SmoothTransformation);
         if (size)
