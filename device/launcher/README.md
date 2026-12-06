@@ -34,6 +34,9 @@ If the dock is still covered by the status bar, set `"bottom_inset"` (pixels) in
 - Menu (⋮, top right): "Show or hide apps" opens All apps with hidden apps struck through; tap an app to hide or show it. Holding an app on the All apps page does the same. The change is written to `hidden` in the config file.
 - "Reload configuration" reads the config file again. "Restart launcher" exits; the system starts the launcher again within a few seconds, which also loads a newly copied binary.
 - Menu > "Launcher settings" picks the app started at boot (`boot_app` in the config). It starts at boot. If it is not running 10 s later, it is started once more; if that fails too, the launcher shows a notice. An app you close yourself is not restarted.
+- Hold an app (home page, dock or All apps) for its menu: set an icon, use the default icon, choose a category, hide or show it.
+- Icons: copy PNG files to `system/inkpad-launcher/icons/` over USB, then pick one in the app menu. `<name>_pressed.png` (or `-pressed`, `_f`) next to `<name>.png` is shown while the tile is pressed. Stock apps use the system theme's icons unless you set one. Saved under `icons` in the config.
+- All apps has category tabs. Defaults: Reading, Productivity, Media, Games, System; apps in none are under Other. New categories can be typed in the category menu. Saved under `categories` in the config.
 - The home page is a grid set by `home` in the config (see `config/inkpad-launcher.json.example`).
 - `launcher.log` is recreated within a second if it is deleted.
 

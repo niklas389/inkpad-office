@@ -10,28 +10,41 @@
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QSet>
+#include <QUrl>
 
 namespace {
 
-struct Builtin { const char *id, *title, *path; };
+struct Builtin { const char *id, *title, *path, *icon; };
 
-// Stock apps (paths from /ebrmain/config/desktop/apps_db.json, firmware 6.11).
+// Stock apps (paths and theme icon names from /ebrmain/config/desktop/apps_db.json,
+// firmware 6.11).
 const Builtin kBuiltins[] = {
-    {"koreader",       "KOReader",   "/mnt/ext1/applications/koreader.app"},
-    {"planner",        "Planner",    "/mnt/ext1/applications/inkpad-planner.app"},
-    {"pb.settings",    "Settings",   "/ebrmain/bin/settings.app"},
-    {"pb.library",     "Library",    "/ebrmain/bin/explorer.app"},
-    {"pb.browser",     "Browser",    "/ebrmain/bin/webbrowser.sh"},
-    {"pb.gallery",     "Gallery",    "/ebrmain/bin/mediaexplorer.app"},
-    {"pb.calendar",    "PB Calendar","/ebrmain/bin/calendar.app"},
-    {"pb.notes",       "PB Notes",   "/ebrmain/bin/notes.app"},
-    {"pb.dictionary",  "Dictionary", "/ebrmain/bin/Dictionary.app"},
-    {"pb.calc",        "Calculator", "/ebrmain/bin/calc.app"},
-    {"pb.music",       "Music",      "/ebrmain/bin/music_player.app"},
-    {"pb.audiobooks",  "Audiobooks", "/ebrmain/bin/audio_books.app"},
-    {"pb.chess",       "Chess",      "/ebrmain/bin/chess.app"},
-    {"pb.sudoku",      "Sudoku",     "/ebrmain/bin/sudoku.app"},
+    {"koreader",       "KOReader",   "/mnt/ext1/applications/koreader.app", ""},
+    {"planner",        "Planner",    "/mnt/ext1/applications/inkpad-planner.app", ""},
+    {"pb.settings",    "Settings",   "/ebrmain/bin/settings.app",      "desktop_app_settings"},
+    {"pb.library",     "Library",    "/ebrmain/bin/explorer.app",      "desktop_app_library"},
+    {"pb.browser",     "Browser",    "/ebrmain/bin/webbrowser.sh",     "desktop_app_webbrowser"},
+    {"pb.gallery",     "Gallery",    "/ebrmain/bin/mediaexplorer.app", "desktop_app_gallery"},
+    {"pb.calendar",    "PB Calendar","/ebrmain/bin/calendar.app",      "desktop_app_calendar"},
+    {"pb.notes",       "PB Notes",   "/ebrmain/bin/notes.app",         "note"},
+    {"pb.dictionary",  "Dictionary", "/ebrmain/bin/Dictionary.app",    "desktop_app_dictionary"},
+    {"pb.calc",        "Calculator", "/ebrmain/bin/calc.app",          "desktop_app_calc"},
+    {"pb.music",       "Music",      "/ebrmain/bin/music_player.app",  "desktop_app_music_player"},
+    {"pb.audiobooks",  "Audiobooks", "/ebrmain/bin/audio_books.app",   "desktop_app_audio_books"},
+    {"pb.chess",       "Chess",      "/ebrmain/bin/chess.app",         "desktop_app_chess"},
+    {"pb.sudoku",      "Sudoku",     "/ebrmain/bin/sudoku.app",        "desktop_app_sudoku"},
 };
+
+// Default categories (PocketBook-style); used until the config has "categories".
+const QList<QPair<QString, QStringList>> kDefaultCategories = {
+    {"Reading",      {"koreader", "pb.library", "pb.dictionary", "pb.audiobooks"}},
+    {"Productivity", {"planner", "pb.notes", "pb.calendar", "pb.calc"}},
+    {"Media",        {"pb.gallery", "pb.music", "pb.browser"}},
+    {"Games",        {"pb.chess", "pb.sudoku"}},
+    {"System",       {"pb.settings"}},
+};
+const QString kOther = QStringLiteral("Other");
 
 const QStringList kDefaultDock = {"koreader", "planner", "pb.settings", "apps"};
 const QStringList kDefaultGrid = {"pb.library", "pb.browser", "pb.gallery", "pb.dictionary"};
@@ -110,7 +123,7 @@ void Launcher::discoverApps()
 {
     m_apps.clear();
     for (const auto &b : kBuiltins)
-        m_apps.insert(b.id, {{"id", b.id}, {"title", b.title}, {"path", b.path}});
+        m_apps.insert(b.id, {{"id", b.id}, {"title", b.title}, {"path", b.path}, {"theme", b.icon}});
 
     // Every executable entry in /mnt/ext1/applications (files and symlinks; KOReader's
     // folder is skipped because its launcher is koreader.app).
@@ -182,12 +195,28 @@ void Launcher::reload()
     m_showDate = cfg.value("show_date").toBool(false);
     m_bootApp = cfg.value("boot_app").toString();
 
+    // Icons: {"id": {"normal": "/path.png", "pressed": "/path.png"}} or {"id": "/path.png"}.
+    {
+        QMutexLocker lock(&m_iconMutex);
+        m_iconFiles.clear();
+        const QJsonObject icons = cfg.value("icons").toObject();
+        for (auto it = icons.begin(); it != icons.end(); ++it) {
+            const QJsonValue v = it.value();
+            if (v.isString())
+                m_iconFiles.insert(it.key(), {v.toString(), {}});
+            else
+                m_iconFiles.insert(it.key(), {v.toObject().value("normal").toString(),
+                                              v.toObject().value("pressed").toString()});
+        }
+        ++m_iconRev;
+    }
+
     auto build = [this](const QStringList &ids) {
         QVariantList out;
         for (const QString &id : ids) {
             const QVariantMap e = appEntry(id);
             if (!e.isEmpty())
-                out << e;
+                out << decorate(e);
         }
         return out;
     };
@@ -213,6 +242,40 @@ void Launcher::reload()
                                                            Qt::CaseInsensitive) < 0;
     };
     std::sort(m_allAppsWithHidden.begin(), m_allAppsWithHidden.end(), byTitle);
+
+    // Categories: [{"name": "...", "apps": ["id", ...]}]; visible apps only, sorted by title.
+    QList<QPair<QString, QStringList>> cats;
+    if (cfg.value("categories").isArray()) {
+        for (const auto &v : cfg.value("categories").toArray()) {
+            const QJsonObject o = v.toObject();
+            const QString name = o.value("name").toString().trimmed();
+            if (!name.isEmpty() && name != kOther)
+                cats << qMakePair(name, toStringList(o.value("apps"), {}));
+        }
+    } else {
+        cats = kDefaultCategories;
+    }
+    m_categories.clear();
+    QSet<QString> placed;
+    auto catEntries = [&](const QStringList &ids) {
+        QVariantList out;
+        for (const QVariant &v : std::as_const(m_allApps)) {
+            const QString id = v.toMap().value("id").toString();
+            if (ids.contains(id) && !placed.contains(id)) {
+                out << v;
+                placed.insert(id);
+            }
+        }
+        return out;
+    };
+    for (const auto &c : std::as_const(cats))
+        m_categories << QVariantMap{{"name", c.first}, {"apps", catEntries(c.second)}};
+    QStringList rest;
+    for (const QVariant &v : std::as_const(m_allApps))
+        rest << v.toMap().value("id").toString();
+    const QVariantList other = catEntries(rest);
+    if (!other.isEmpty())
+        m_categories << QVariantMap{{"name", kOther}, {"apps", other}};
 
     // Home page layout. "home": {"columns", "rows", "items": [{"widget"|"app", "col", "row",
     // "cols", "rows"}]}. Without it, the old keys (widgets, grid) give the default layout.
@@ -245,6 +308,7 @@ void Launcher::reload()
                 e = appEntry(o.value("app").toString());
                 if (e.isEmpty())
                     continue;
+                e = decorate(e);
             }
             place(e, o.value("col").toInt(), o.value("row").toInt(),
                   o.value("cols").toInt(1), o.value("rows").toInt(1));
@@ -458,4 +522,186 @@ bool Launcher::setBootApp(const QString &id)
         setStatus(id.isEmpty() ? QStringLiteral("No app at boot")
                                : QStringLiteral("%1 starts at boot").arg(title(id)));
     return ok;
+}
+
+QStringList Launcher::categoryNames() const
+{
+    QStringList out;
+    for (const QVariant &v : m_categories)
+        if (v.toMap().value("name").toString() != kOther)
+            out << v.toMap().value("name").toString();
+    return out;
+}
+
+QVariantMap Launcher::decorate(QVariantMap e) const
+{
+    const QString id = e.value("id").toString();
+    const bool custom = m_iconFiles.contains(id) && !m_iconFiles.value(id).first.isEmpty();
+    bool theme = false;
+#ifdef INKPAD_DEVICE
+    theme = !e.value("theme").toString().isEmpty();
+#endif
+    e.insert("hasIcon", custom || theme);
+    e.insert("customIcon", custom);
+    e.insert("iconRev", m_iconRev);
+    return e;
+}
+
+QImage Launcher::themeIcon(const QString &name)
+{
+    if (m_themeCache.contains(name))
+        return m_themeCache.value(name);
+    QImage img;
+#ifdef INKPAD_DEVICE
+    const ibitmap *bm = GetResource(name.toLatin1().constData(), nullptr);
+    if (bm && bm->width > 0 && bm->height > 0) {
+        qInfo() << "theme icon" << name << bm->width << "x" << bm->height << "depth" << bm->depth
+                << "scanline" << bm->scanline;
+        const int w = bm->width, h = bm->height;
+        if (bm->depth == 8 || bm->depth == 4 || bm->depth == 2 || bm->depth == 1) {
+            img = QImage(w, h, QImage::Format_Grayscale8);
+            const int d = bm->depth, max = (1 << d) - 1;
+            for (int y = 0; y < h; ++y) {
+                const unsigned char *row = bm->data + y * bm->scanline;
+                uchar *out = img.scanLine(y);
+                for (int x = 0; x < w; ++x) {
+                    const int bit = x * d;
+                    const int v = (row[bit / 8] >> (8 - d - bit % 8)) & max;
+                    out[x] = uchar(v * 255 / max);
+                }
+            }
+        } else if (bm->depth == 24) {
+            img = QImage(bm->data, w, h, bm->scanline, QImage::Format_BGR888).copy();
+        } else if (bm->depth == 32) {
+            img = QImage(bm->data, w, h, bm->scanline, QImage::Format_ARGB32).copy();
+        } else {
+            qWarning() << "theme icon" << name << "unsupported depth" << bm->depth;
+        }
+    }
+#endif
+    m_themeCache.insert(name, img);
+    return img;
+}
+
+QImage Launcher::icon(const QString &id, bool pressed)
+{
+    QString normal, pressedFile;
+    {
+        QMutexLocker lock(&m_iconMutex);
+        normal = m_iconFiles.value(id).first;
+        pressedFile = m_iconFiles.value(id).second;
+    }
+    if (!normal.isEmpty()) {
+        QImage img(dev(pressed && !pressedFile.isEmpty() ? pressedFile : normal));
+        if (!img.isNull())
+            return img;
+    }
+    const QString theme = m_apps.value(id).value("theme").toString();
+    if (theme.isEmpty())
+        return {};
+    if (pressed) {   // theme convention: <name>_f is the focused (pressed) variant
+        const QImage f = themeIcon(theme + QStringLiteral("_f"));
+        if (!f.isNull())
+            return f;
+    }
+    return themeIcon(theme);
+}
+
+static bool isPressedVariant(const QString &base)
+{
+    return base.endsWith(QLatin1String("_pressed")) || base.endsWith(QLatin1String("-pressed"))
+        || base.endsWith(QLatin1String("_f"));
+}
+
+QStringList Launcher::iconFiles() const
+{
+    QStringList out;
+    const QDir dir(dev(iconDir()));
+    for (const QFileInfo &fi : dir.entryInfoList({"*.png", "*.PNG"}, QDir::Files, QDir::Name | QDir::IgnoreCase))
+        if (!isPressedVariant(fi.completeBaseName()))
+            out << fi.fileName();
+    return out;
+}
+
+QString Launcher::iconUrl(const QString &file) const
+{
+    return QUrl::fromLocalFile(dev(iconDir() + "/" + file)).toString();
+}
+
+// file: a name in iconDir. Its pressed variant is <base>_pressed.png, <base>-pressed.png
+// or <base>_f.png next to it.
+bool Launcher::setIcon(const QString &id, const QString &file)
+{
+    qInfo() << "icon" << id << "->" << file;
+    QJsonValue value;
+    if (!file.isEmpty()) {
+        const QString base = QFileInfo(file).completeBaseName();
+        QJsonObject o{{"normal", iconDir() + "/" + file}};
+        for (const char *suffix : {"_pressed", "-pressed", "_f"}) {
+            const QString p = iconDir() + "/" + base + QLatin1String(suffix) + ".png";
+            if (QFileInfo::exists(dev(p))) {
+                o.insert("pressed", p);
+                break;
+            }
+        }
+        value = o;
+    }
+    return editConfig([&](QJsonObject &cfg) {
+        QJsonObject icons = cfg.value("icons").toObject();
+        if (value.isUndefined())
+            icons.remove(id);
+        else
+            icons.insert(id, value);
+        cfg.insert("icons", icons);
+    });
+}
+
+bool Launcher::setCategory(const QString &id, const QString &category)
+{
+    const QString name = category.trimmed();
+    qInfo() << "category" << id << "->" << name;
+    // Start from the categories in use (defaults included) so they are kept.
+    QList<QPair<QString, QStringList>> cats;
+    for (const QVariant &v : std::as_const(m_categories)) {
+        const QVariantMap c = v.toMap();
+        if (c.value("name").toString() == kOther)
+            continue;
+        QStringList ids;
+        for (const QVariant &a : c.value("apps").toList())
+            ids << a.toMap().value("id").toString();
+        cats << qMakePair(c.value("name").toString(), ids);
+    }
+    for (auto &c : cats)
+        c.second.removeAll(id);
+    if (!name.isEmpty() && name != kOther) {
+        auto it = std::find_if(cats.begin(), cats.end(), [&](const auto &c) { return c.first == name; });
+        if (it == cats.end())
+            cats << qMakePair(name, QStringList{id});
+        else
+            it->second << id;
+    }
+    return editConfig([&](QJsonObject &cfg) {
+        // Keep hidden apps that the visible list above does not contain.
+        // Apps not visible now (hidden or not installed) keep their category: take them
+        // from the config's categories, or from the defaults if it has none.
+        QList<QPair<QString, QStringList>> old;
+        if (cfg.value("categories").isArray()) {
+            for (const auto &v : cfg.value("categories").toArray())
+                old << qMakePair(v.toObject().value("name").toString(),
+                                 toStringList(v.toObject().value("apps"), {}));
+        } else {
+            old = kDefaultCategories;
+        }
+        QJsonArray arr;
+        for (const auto &c : std::as_const(cats)) {
+            QStringList ids = c.second;
+            for (const auto &o : std::as_const(old))
+                if (o.first == c.first)
+                    for (const QString &h : o.second)
+                        if (h != id && !ids.contains(h) && appEntry(h).isEmpty())
+                            ids << h;
+            arr.append(QJsonObject{{"name", c.first}, {"apps", QJsonArray::fromStringList(ids)}});
+        }
+        cfg.insert("categories", arr);
+    });
 }

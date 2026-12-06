@@ -15,6 +15,7 @@
 #include <QMutex>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQuickImageProvider>
 #include <QQuickWindow>
 #include <QScreen>
 #include <QTimer>
@@ -94,6 +95,27 @@ static bool tooManyStarts(const QString &file)
             f.write(QByteArray::number(t) + '\n');
     return loop;
 }
+
+// image://icons/<app id>/normal|pressed?<rev>
+class IconProvider : public QQuickImageProvider
+{
+public:
+    explicit IconProvider(Launcher *l) : QQuickImageProvider(QQuickImageProvider::Image), m_l(l) {}
+    QImage requestImage(const QString &id, QSize *size, const QSize &requested) override
+    {
+        const QString path = id.section('?', 0, 0);
+        const QString app = path.section('/', 0, -2);
+        QImage img = m_l->icon(app, path.endsWith(QLatin1String("/pressed")));
+        if (!img.isNull() && requested.isValid())
+            img = img.scaled(requested, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        if (size)
+            *size = img.size();
+        return img;
+    }
+
+private:
+    Launcher *m_l;
+};
 
 int main(int argc, char *argv[])
 {
@@ -219,6 +241,7 @@ int main(int argc, char *argv[])
     engine.rootContext()->setContextProperty(QStringLiteral("windowWidth"), screen.width());
     engine.rootContext()->setContextProperty(QStringLiteral("windowHeight"), screen.height());
     engine.rootContext()->setContextProperty(QStringLiteral("launcher"), &launcher);
+    engine.addImageProvider(QStringLiteral("icons"), new IconProvider(&launcher));
     // Tests: LAUNCHER_PAGE=apps|hidden|settings opens that page (screenshots).
     engine.rootContext()->setContextProperty(QStringLiteral("initialPage"), qEnvironmentVariable("LAUNCHER_PAGE"));
 

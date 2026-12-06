@@ -5,7 +5,6 @@
 
 #ifdef INKPAD_DEVICE
 extern "C" {
-struct ibitmap_s;
 int NewTask(const char *path, char *const args[], const char *appname, const char *name,
             struct ibitmap_s *icon, unsigned int flags);
 void OpenBook(const char *path, const char *parameters, int flags);
@@ -19,5 +18,12 @@ void GetActiveTask(int *task, int *subtask); // task in front; either pointer ma
 // then starts taskmgr.app (home gesture), reader_controller.app, control_panel_mgr.app
 // and taskmgr_visualizer.app.
 void iv_ipc_cmd(int cmd, int param);
+// Theme resource (icons). Layout as in the SDK: width, height, depth, scanline (all
+// unsigned short), then pixel rows. Returns deflt if the name is not in the theme.
+typedef struct ibitmap_s {
+    unsigned short width, height, depth, scanline;
+    unsigned char data[];
+} ibitmap;
+ibitmap *GetResource(const char *name, ibitmap *deflt);
 }
 #endif

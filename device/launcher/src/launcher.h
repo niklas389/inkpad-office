@@ -1,7 +1,10 @@
 // Launcher model: configuration, app list, KOReader "continue reading" and app start.
 #pragma once
 
+#include <QHash>
+#include <QImage>
 #include <QJsonObject>
+#include <QMutex>
 #include <QObject>
 #include <QVariantList>
 #include <QVariantMap>
@@ -26,6 +29,10 @@ class Launcher : public QObject
     Q_PROPERTY(QVariantList homeItems READ homeItems NOTIFY changed)
     Q_PROPERTY(bool showDate READ showDate NOTIFY changed)
     Q_PROPERTY(QString bootApp READ bootApp NOTIFY changed)
+    // [{name, apps: [entry]}]; the last one is "Other" (apps in no category).
+    Q_PROPERTY(QVariantList categories READ categories NOTIFY changed)
+    Q_PROPERTY(QStringList categoryNames READ categoryNames NOTIFY changed)
+    Q_PROPERTY(QString iconDir READ iconDir CONSTANT)
     // All apps including hidden ones; each entry has "hidden".
     Q_PROPERTY(QVariantList allAppsWithHidden READ allAppsWithHidden NOTIFY changed)
 
@@ -46,7 +53,12 @@ public:
     QVariantList homeItems() const { return m_homeItems; }
     bool showDate() const { return m_showDate; }
     QVariantList allAppsWithHidden() const { return m_allAppsWithHidden; }
-    QString bootApp() const { return m_bootApp; }        // app started at boot, empty = none
+    QString bootApp() const { return m_bootApp; }
+    QVariantList categories() const { return m_categories; }
+    QStringList categoryNames() const;
+    QString iconDir() const { return QStringLiteral("/mnt/ext1/system/inkpad-launcher/icons"); }
+    // Icon image for the image provider ("normal" or "pressed"); null if none.
+    QImage icon(const QString &id, bool pressed);        // app started at boot, empty = none
 
     Q_INVOKABLE void reload();               // config and app list
     Q_INVOKABLE void refreshReading();       // KOReader last book
@@ -54,6 +66,10 @@ public:
     Q_INVOKABLE void openLastBook();
     Q_INVOKABLE bool setHidden(const QString &id, bool hidden);   // writes the config file
     Q_INVOKABLE bool setBootApp(const QString &id);               // "" = none
+    Q_INVOKABLE QStringList iconFiles() const;
+    Q_INVOKABLE QString iconUrl(const QString &file) const;      // file:// URL for a picker thumbnail                    // PNGs in iconDir (no pressed variants)
+    Q_INVOKABLE bool setIcon(const QString &id, const QString &file);   // "" = back to default
+    Q_INVOKABLE bool setCategory(const QString &id, const QString &category);  // "" = none
     Q_INVOKABLE bool isRunning(const QString &id) const;   // app has a task
     Q_INVOKABLE void notify(const QString &s) { setStatus(s); }
     QString title(const QString &id) const { return m_apps.value(id).value("title").toString(); }
@@ -80,6 +96,13 @@ private:
     bool m_showReading = true;
     int m_calendarDays = 1;
     int m_bottomInset = -1;
+    QVariantMap decorate(QVariantMap e) const;   // adds icon fields
+    QImage themeIcon(const QString &name);
+    QHash<QString, QPair<QString, QString>> m_iconFiles;   // id -> normal, pressed (config)
+    QHash<QString, QImage> m_themeCache;
+    QMutex m_iconMutex;
+    QVariantList m_categories;
+    int m_iconRev = 0;
     int m_homeColumns = 4, m_homeRows = 6;
     QVariantList m_homeItems, m_allAppsWithHidden;
     bool m_showDate = false;

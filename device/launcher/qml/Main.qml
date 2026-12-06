@@ -15,13 +15,33 @@ Window {
     readonly property int gap: 24
     property bool showAll: false
     property bool showHidden: false
-    property bool menuOpen: false
     property bool showSettings: false
+    property bool menuOpen: false
+    property int category: -1            // All apps tab: -1 = all, else index in launcher.categories
+    property var menuApp: null           // app whose menu is open
+    property string picker: ""           // "", "icon", "category"
     property date today: new Date()
+
     Component.onCompleted: {
         showSettings = initialPage === "settings"
         showHidden = initialPage === "hidden"
         showAll = initialPage === "apps" || showHidden
+        if (initialPage === "appmenu") menuApp = launcher.allApps[0]
+        if (initialPage === "icons") { menuApp = launcher.allApps[0]; picker = "icon" }
+    }
+
+    function closeOverlays() { menuOpen = false; menuApp = null; picker = "" }
+    function openApp(entry) {
+        if (root.showHidden) { launcher.setHidden(entry.id, !(entry.hidden === true)); return }
+        root.showAll = false
+        launcher.launch(entry.id)
+    }
+    function categoryOf(id) {
+        const cats = launcher.categories
+        for (let i = 0; i < cats.length; ++i)
+            for (let j = 0; j < cats[i].apps.length; ++j)
+                if (cats[i].apps[j].id === id) return cats[i].name
+        return ""
     }
 
     Timer {   // date only (the system status bar shows the time); checked hourly
@@ -29,7 +49,7 @@ Window {
         onTriggered: root.today = new Date()
     }
 
-    // ---------------- top bar: optional date, menu button ----------------
+    // ---------------- top bar: title or date, menu button ----------------
     Item {
         id: topBar
         anchors { left: parent.left; right: parent.right; top: parent.top; margins: root.pad }
@@ -52,7 +72,7 @@ Window {
                 text: "⋮"; font.pixelSize: 48; font.bold: true
                 color: root.menuOpen ? "white" : "black"
             }
-            MouseArea { anchors.fill: parent; onClicked: root.menuOpen = !root.menuOpen }
+            MouseArea { anchors.fill: parent; onClicked: { root.menuApp = null; root.picker = ""; root.menuOpen = !root.menuOpen } }
         }
     }
 
@@ -99,42 +119,65 @@ Window {
             Component {
                 id: appComp
                 Tile {
-                    label: parent ? parent.entry.title : ""
-                    onClicked: launcher.launch(parent.entry.id)
+                    entry: parent ? parent.entry : ({})
+                    label: entry.title || ""
+                    onClicked: launcher.launch(entry.id)
+                    onPressAndHold: root.menuApp = entry
                 }
             }
         }
 
-        // ---------------- all apps page ----------------
-        Grid {
-            id: allGrid
+        // ---------------- all apps page: category tabs and grid ----------------
+        Item {
             anchors.fill: parent
             visible: root.showAll && !root.showSettings
-            columns: 4
-            spacing: 20
-            readonly property real cell: (width - (columns - 1) * spacing) / columns
-            Repeater {
-                model: root.showHidden ? launcher.allAppsWithHidden : launcher.allApps
-                Tile {
-                    width: allGrid.cell; height: 130
-                    label: modelData.title
-                    dimmed: modelData.hidden === true
-                    onClicked: {
-                        if (root.showHidden) {
-                            launcher.setHidden(modelData.id, !modelData.hidden)
-                            return
+
+            Flow {   // category tabs
+                id: tabs
+                anchors { left: parent.left; right: parent.right; top: parent.top }
+                spacing: 12
+                visible: !root.showHidden
+                Repeater {
+                    model: [{ name: "All", index: -1 }].concat(launcher.categories.map((c, i) => ({ name: c.name, index: i })))
+                    Rectangle {
+                        height: 72; radius: 36
+                        width: tabText.implicitWidth + 56
+                        color: root.category === modelData.index ? "black" : "white"
+                        border.color: "black"; border.width: 2
+                        Text {
+                            id: tabText
+                            anchors.centerIn: parent
+                            text: modelData.name; font.pixelSize: 30; font.bold: true
+                            color: root.category === modelData.index ? "white" : "black"
                         }
-                        root.showAll = false
-                        launcher.launch(modelData.id)
+                        MouseArea { anchors.fill: parent; onClicked: root.category = modelData.index }
                     }
-                    onPressAndHold: launcher.setHidden(modelData.id, !(modelData.hidden === true))
+                }
+            }
+            Grid {
+                id: allGrid
+                anchors { left: parent.left; right: parent.right; top: tabs.visible ? tabs.bottom : parent.top; topMargin: tabs.visible ? root.gap : 0 }
+                columns: 4
+                spacing: 20
+                readonly property real cell: (width - (columns - 1) * spacing) / columns
+                Repeater {
+                    model: root.showHidden ? launcher.allAppsWithHidden
+                         : root.category < 0 || root.category >= launcher.categories.length ? launcher.allApps
+                         : launcher.categories[root.category].apps
+                    Tile {
+                        width: allGrid.cell; height: 180
+                        entry: modelData
+                        label: modelData.title
+                        dimmed: modelData.hidden === true
+                        onClicked: root.openApp(modelData)
+                        onPressAndHold: root.menuApp = modelData
+                    }
                 }
             }
         }
 
         // ---------------- launcher settings ----------------
         Column {
-            id: settingsPage
             anchors.fill: parent
             visible: root.showSettings
             spacing: 20
@@ -151,7 +194,7 @@ Window {
                 spacing: 16
                 readonly property real cell: (width - (columns - 1) * spacing) / columns
                 Tile {
-                    width: bootGrid.cell; height: 110; fontSize: 30
+                    width: bootGrid.cell; height: 100; fontSize: 30
                     label: "None"
                     inverted: launcher.bootApp === ""
                     onClicked: launcher.setBootApp("")
@@ -159,12 +202,17 @@ Window {
                 Repeater {
                     model: launcher.allApps
                     Tile {
-                        width: bootGrid.cell; height: 110; fontSize: 30
+                        width: bootGrid.cell; height: 100; fontSize: 30
                         label: modelData.title
                         inverted: launcher.bootApp === modelData.id
                         onClicked: launcher.setBootApp(modelData.id)
                     }
                 }
+            }
+            Text {
+                width: parent.width; wrapMode: Text.Wrap
+                text: "Icons and categories: hold an app (on the home page, in the dock or under All apps)."
+                font.pixelSize: 26; color: "#444"
             }
         }
     }
@@ -201,26 +249,42 @@ Window {
                     height: dockRow.height
                     radius: 20
                     borderWidth: 0
+                    entry: modelData
                     label: modelData.id === "apps" && root.showAll ? "Home" : modelData.title
                     inverted: modelData.id === "apps" && root.showAll
                     onClicked: {
-                        root.menuOpen = false
+                        root.closeOverlays()
                         root.showSettings = false
                         if (modelData.id === "apps") { root.showAll = !root.showAll; root.showHidden = false; return }
                         root.showAll = false
                         launcher.launch(modelData.id)
                     }
+                    onPressAndHold: if (modelData.id !== "apps") root.menuApp = modelData
                 }
             }
         }
     }
 
-    // ---------------- menu ----------------
-    MouseArea {   // tap outside closes the menu
+    // ---------------- overlays ----------------
+    MouseArea {   // tap outside closes menus and pickers
         anchors.fill: parent
-        visible: root.menuOpen
-        onClicked: root.menuOpen = false
+        visible: root.menuOpen || root.menuApp !== null
+        onClicked: root.closeOverlays()
     }
+
+    component MenuItem: Rectangle {
+        property string label
+        signal triggered()
+        width: parent ? parent.width : 0; height: 96; radius: 8
+        color: mia.pressed ? "#dddddd" : "white"
+        Text {
+            anchors { left: parent.left; leftMargin: 24; right: parent.right; rightMargin: 24; verticalCenter: parent.verticalCenter }
+            text: parent.label; font.pixelSize: 34; elide: Text.ElideRight
+        }
+        MouseArea { id: mia; anchors.fill: parent; onClicked: parent.triggered() }
+    }
+
+    // Main menu
     Rectangle {
         visible: root.menuOpen
         anchors { right: parent.right; top: topBar.bottom; rightMargin: root.pad; topMargin: 8 }
@@ -230,32 +294,175 @@ Window {
         Column {
             id: menuCol
             anchors { left: parent.left; right: parent.right; top: parent.top; margins: 8 }
-            component MenuItem: Rectangle {
-                property string label
-                signal triggered()
-                width: menuCol.width; height: 96; radius: 8
-                color: ma.pressed ? "#dddddd" : "white"
-                Text {
-                    anchors { left: parent.left; leftMargin: 24; verticalCenter: parent.verticalCenter }
-                    text: parent.label; font.pixelSize: 34
-                }
-                MouseArea { id: ma; anchors.fill: parent; onClicked: { root.menuOpen = false; parent.triggered() } }
-            }
             MenuItem {
                 label: root.showHidden ? "Done showing hidden apps" : "Show or hide apps"
-                onTriggered: { root.showSettings = false; root.showHidden = !root.showHidden; root.showAll = root.showHidden || root.showAll }
+                onTriggered: { root.closeOverlays(); root.showSettings = false; root.showHidden = !root.showHidden; root.showAll = root.showHidden || root.showAll }
             }
             MenuItem {
                 label: root.showSettings ? "Close settings" : "Launcher settings"
-                onTriggered: { root.showSettings = !root.showSettings; root.showHidden = false }
+                onTriggered: { root.closeOverlays(); root.showSettings = !root.showSettings; root.showHidden = false }
             }
             MenuItem {
                 label: "Reload configuration"
-                onTriggered: { launcher.reload(); launcher.refreshReading(); launcher.notify("Configuration reloaded") }
+                onTriggered: { root.closeOverlays(); launcher.reload(); launcher.refreshReading(); launcher.notify("Configuration reloaded") }
             }
             MenuItem {
                 label: "Restart launcher"
-                onTriggered: launcher.requestRestart()
+                onTriggered: { root.closeOverlays(); launcher.requestRestart() }
+            }
+        }
+    }
+
+    // App menu (hold an app)
+    Rectangle {
+        visible: root.menuApp !== null && root.picker === ""
+        anchors.centerIn: parent
+        width: 760
+        height: appCol.height + 16
+        color: "white"; border.color: "black"; border.width: 3; radius: 12
+        Column {
+            id: appCol
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 8 }
+            Text {
+                width: parent.width; height: 84; leftPadding: 24
+                verticalAlignment: Text.AlignVCenter
+                text: root.menuApp ? root.menuApp.title : ""; font.pixelSize: 38; font.bold: true
+                elide: Text.ElideRight
+            }
+            MenuItem { label: "Set icon…"; onTriggered: root.picker = "icon" }
+            MenuItem {
+                visible: root.menuApp !== null && root.menuApp.customIcon === true
+                label: "Use default icon"
+                onTriggered: { launcher.setIcon(root.menuApp.id, ""); root.closeOverlays() }
+            }
+            MenuItem {
+                label: "Category: " + (root.menuApp ? (root.categoryOf(root.menuApp.id) || "Other") : "") + "…"
+                onTriggered: root.picker = "category"
+            }
+            MenuItem {
+                label: root.menuApp && root.menuApp.hidden === true ? "Show in All apps" : "Hide from All apps"
+                onTriggered: { launcher.setHidden(root.menuApp.id, !(root.menuApp.hidden === true)); root.closeOverlays() }
+            }
+        }
+    }
+
+    // Icon picker
+    Rectangle {
+        visible: root.menuApp !== null && root.picker === "icon"
+        anchors { fill: parent; margins: root.pad; bottomMargin: bottomInset + root.pad }
+        color: "white"; border.color: "black"; border.width: 3; radius: 12
+        MouseArea { anchors.fill: parent }   // keep taps inside
+        Text {
+            id: iconTitle
+            anchors { left: parent.left; top: parent.top; margins: 24 }
+            text: "Icon for " + (root.menuApp ? root.menuApp.title : ""); font.pixelSize: 38; font.bold: true
+        }
+        Text {
+            id: iconHint
+            anchors { left: parent.left; right: parent.right; top: iconTitle.bottom; margins: 24 }
+            wrapMode: Text.Wrap; font.pixelSize: 26; color: "#444"
+            text: "PNG files from " + launcher.iconDir + ". A file named <name>_pressed.png next to it is used while the tile is pressed."
+        }
+        Grid {
+            id: iconGrid
+            anchors { left: parent.left; right: parent.right; top: iconHint.bottom; margins: 24 }
+            columns: 5
+            spacing: 16
+            readonly property real cell: (width - (columns - 1) * spacing) / columns
+            Repeater {
+                model: root.picker === "icon" ? launcher.iconFiles() : []
+                Rectangle {
+                    width: iconGrid.cell; height: iconGrid.cell + 40
+                    border.color: "black"; border.width: 2; radius: 8
+                    Image {
+                        anchors { top: parent.top; horizontalCenter: parent.horizontalCenter; topMargin: 8 }
+                        width: iconGrid.cell - 24; height: width
+                        sourceSize: Qt.size(width, height)
+                        fillMode: Image.PreserveAspectFit
+                        source: launcher.iconUrl(modelData)
+                    }
+                    Text {
+                        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 6 }
+                        text: modelData; font.pixelSize: 20; elide: Text.ElideMiddle
+                        horizontalAlignment: Text.AlignHCenter
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: { launcher.setIcon(root.menuApp.id, modelData); root.closeOverlays() }
+                    }
+                }
+            }
+        }
+        Text {
+            anchors.centerIn: parent
+            visible: root.picker === "icon" && launcher.iconFiles().length === 0
+            width: parent.width - 96; wrapMode: Text.Wrap; horizontalAlignment: Text.AlignHCenter
+            text: "No PNG files found. Copy them to " + launcher.iconDir + " over USB."
+            font.pixelSize: 30
+        }
+        Tile {
+            anchors { right: parent.right; bottom: parent.bottom; margins: 24 }
+            width: 240; height: 90; fontSize: 30
+            label: "Cancel"
+            onClicked: root.closeOverlays()
+        }
+    }
+
+    // Category picker
+    Rectangle {
+        visible: root.menuApp !== null && root.picker === "category"
+        anchors.centerIn: parent
+        width: 760
+        height: catCol.height + 16
+        color: "white"; border.color: "black"; border.width: 3; radius: 12
+        MouseArea { anchors.fill: parent }
+        Column {
+            id: catCol
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 8 }
+            Text {
+                width: parent.width; height: 84; leftPadding: 24
+                verticalAlignment: Text.AlignVCenter
+                text: "Category for " + (root.menuApp ? root.menuApp.title : ""); font.pixelSize: 36; font.bold: true
+                elide: Text.ElideRight
+            }
+            Repeater {
+                model: root.picker === "category" ? launcher.categoryNames : []
+                MenuItem {
+                    width: catCol.width
+                    label: (root.menuApp && root.categoryOf(root.menuApp.id) === modelData ? "✓ " : "") + modelData
+                    onTriggered: { launcher.setCategory(root.menuApp.id, modelData); root.closeOverlays() }
+                }
+            }
+            MenuItem {
+                width: catCol.width
+                label: "Other (no category)"
+                onTriggered: { launcher.setCategory(root.menuApp.id, ""); root.closeOverlays() }
+            }
+            Row {   // new category
+                width: parent.width; height: 96; spacing: 12
+                leftPadding: 24
+                Rectangle {
+                    width: parent.width - 24 - 12 - 200; height: 80; anchors.verticalCenter: parent.verticalCenter
+                    border.color: "black"; border.width: 2; radius: 8
+                    TextInput {
+                        id: newCat
+                        anchors { fill: parent; margins: 16 }
+                        font.pixelSize: 32
+                        verticalAlignment: TextInput.AlignVCenter
+                        Text {
+                            visible: !newCat.text.length && !newCat.activeFocus
+                            text: "New category"; color: "#888"; font.pixelSize: 32
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                    }
+                }
+                Tile {
+                    width: 200; height: 80; fontSize: 30; anchors.verticalCenter: parent.verticalCenter
+                    label: "Add"
+                    onClicked: if (newCat.text.trim().length) {
+                        launcher.setCategory(root.menuApp.id, newCat.text); newCat.text = ""; root.closeOverlays()
+                    }
+                }
             }
         }
     }
