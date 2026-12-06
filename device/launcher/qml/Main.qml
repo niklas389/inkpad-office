@@ -361,7 +361,7 @@ Window {
             id: iconHint
             anchors { left: parent.left; right: parent.right; top: iconTitle.bottom; margins: 24 }
             wrapMode: Text.Wrap; font.pixelSize: 26; color: "#444"
-            text: "PNG files from " + launcher.iconDir + ". A file named <name>_pressed.png next to it is used while the tile is pressed."
+            text: "PNG or BMP files from " + launcher.iconDir + ". A file named <name>_pressed (same type) next to it is used while the tile is pressed."
         }
         Grid {
             id: iconGrid
@@ -397,7 +397,7 @@ Window {
             anchors.centerIn: parent
             visible: root.picker === "icon" && launcher.iconFiles().length === 0
             width: parent.width - 96; wrapMode: Text.Wrap; horizontalAlignment: Text.AlignHCenter
-            text: "No PNG files found. Copy them to " + launcher.iconDir + " over USB."
+            text: "No PNG or BMP files found. Copy them to " + launcher.iconDir + " over USB."
             font.pixelSize: 30
         }
         Tile {

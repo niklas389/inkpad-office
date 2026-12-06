@@ -617,7 +617,7 @@ QStringList Launcher::iconFiles() const
 {
     QStringList out;
     const QDir dir(dev(iconDir()));
-    for (const QFileInfo &fi : dir.entryInfoList({"*.png", "*.PNG"}, QDir::Files, QDir::Name | QDir::IgnoreCase))
+    for (const QFileInfo &fi : dir.entryInfoList({"*.png", "*.PNG", "*.bmp", "*.BMP"}, QDir::Files, QDir::Name | QDir::IgnoreCase))
         if (!isPressedVariant(fi.completeBaseName()))
             out << fi.fileName();
     return out;
@@ -637,12 +637,24 @@ bool Launcher::setIcon(const QString &id, const QString &file)
     if (!file.isEmpty()) {
         const QString base = QFileInfo(file).completeBaseName();
         QJsonObject o{{"normal", iconDir() + "/" + file}};
+        // Pressed variant: same extension first, then the other supported one.
+        const QString ext = QFileInfo(file).suffix();
+        QStringList exts{ext};
+        for (const QString &e : {QStringLiteral("png"), QStringLiteral("bmp")})
+            if (e.compare(ext, Qt::CaseInsensitive) != 0)
+                exts << e;
+        bool found = false;
         for (const char *suffix : {"_pressed", "-pressed", "_f"}) {
-            const QString p = iconDir() + "/" + base + QLatin1String(suffix) + ".png";
-            if (QFileInfo::exists(dev(p))) {
-                o.insert("pressed", p);
-                break;
+            for (const QString &e : std::as_const(exts)) {
+                const QString p = iconDir() + "/" + base + QLatin1String(suffix) + "." + e;
+                if (QFileInfo::exists(dev(p))) {
+                    o.insert("pressed", p);
+                    found = true;
+                    break;
+                }
             }
+            if (found)
+                break;
         }
         value = o;
     }
