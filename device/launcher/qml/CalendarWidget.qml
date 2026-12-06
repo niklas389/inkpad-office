@@ -42,9 +42,16 @@ Rectangle {
         anchors { left: parent.left; right: parent.right; top: parent.top; margins: 20 }
         height: 64
         Text {
+            id: calTitle
             anchors { left: parent.left; verticalCenter: parent.verticalCenter }
             visible: header.width - buttons.width >= implicitWidth + 12
             text: "Calendar"; font.pixelSize: 34; font.bold: true
+            font.underline: titleMa.pressed
+        }
+        MouseArea {   // header: open the planner (day view for 1 day, else week view)
+            id: titleMa
+            anchors { left: parent.left; top: parent.top; bottom: parent.bottom; right: buttons.left }
+            onClicked: launcher.openPlanner(w.days === 1 ? "day" : "week", new Date())
         }
         Row {
             id: buttons
@@ -77,6 +84,7 @@ Rectangle {
         anchors { left: parent.left; right: parent.right; top: rule.bottom; bottom: footer.top; margins: 20 }
         contentHeight: col.height
         boundsBehavior: Flickable.StopAtBounds
+        interactive: contentHeight > height + 2
         clip: true
         readonly property bool more: contentY + height < contentHeight - 2
         visible: calendarStore.configured
@@ -115,15 +123,30 @@ Rectangle {
                                 text: w.timeLabel(ev, section.sectionDay)
                                 font.pixelSize: 28; color: parent.past ? "#888" : "black"
                             }
+                            Tag {
+                                id: tag
+                                anchors { left: timeText.right; leftMargin: 8; top: parent.top; topMargin: 2 }
+                                marker: ev.marker || ""
+                                icon: ev.icon || ""
+                                size: 32
+                            }
                             Text {
                                 id: titleText
-                                anchors { left: timeText.right; right: parent.right; leftMargin: 8 }
+                                anchors { left: tag.right; right: parent.right; leftMargin: tag.shown ? 8 : 0 }
                                 text: ev.title + (ev.location ? "  ·  " + ev.location : "")
                                 font.pixelSize: 28; font.bold: !parent.past
                                 color: parent.past ? "#888" : "black"
                                 wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
                             }
-                            MouseArea { anchors.fill: parent; onClicked: launcher.openPlanner("day", section.sectionDay) }
+                            Rectangle {   // tap feedback
+                                anchors.fill: parent; anchors.margins: -4
+                                visible: evMa.pressed; color: "#dddddd"; radius: 6; z: -1
+                            }
+                            MouseArea {
+                                id: evMa
+                                anchors.fill: parent
+                                onClicked: launcher.openPlannerEvent(ev.uid || "", section.sectionDay)
+                            }
                         }
                     }
                 }

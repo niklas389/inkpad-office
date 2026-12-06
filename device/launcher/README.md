@@ -40,6 +40,30 @@ If the dock is still covered by the status bar, set `"bottom_inset"` (pixels) in
 - The home page is a grid set by `home` in the config (see `config/inkpad-launcher.json.example`).
 - `launcher.log` is recreated within a second if it is deleted.
 
+## M5: taps, status line, clock and weather
+
+- Taps on calendar events open the Planner's day view with the event
+  (`--view day --date D --event UID`), taps on tasks open the task editor (`--task`),
+  the widget titles open the Planner (Calendar: day or week view, Tasks: task view)
+  and InkPad Notes. A pressed row turns grey.
+- Probable cause of "taps do nothing" (M4): NewTask does nothing when the app is already
+  running, so the options were lost. The launcher now asks a running Planner or InkPad
+  Notes to quit over its single-instance socket ("inkpad-planner", "inkpad-notes":
+  line "quit") and starts it again with the options. Other running apps are brought to
+  the front. Lists scroll only after a drag of 48 px, so a shaky tap is not a drag.
+- The status line is gone; problems (and hints such as "No room there") show as a
+  bubble above the dock for 8 s (tap to close).
+- Widgets `clock_digital` (time and date), `clock_analog` (redrawn every minute) and
+  `weather` (Open-Meteo: now, next hours every 3 h, next days; shows what fits the
+  widget's size). Tap the weather widget (or Settings… in the editor) to search a
+  place, switch °C/°F and update. Config: `"weather": {"name", "latitude", "longitude",
+  "units"}`; last forecast cached in `system/inkpad-launcher/weather-cache.json`.
+  Updates: at start, when home comes back after 30 min, every 30 min while home is in
+  front. Icons: `icons/make-weather-icons.py`.
+- Calendar tags (grey chip with icon and/or marker, from the Planner's `icon=`/`marker=`)
+  use the Planner's `Tag.qml` and icons (copied, `icons/tags/`).
+- When the Planner's settings screen changes `config.ini`, the widgets reload it.
+
 ## Editing the home screen on the device (M4)
 
 Menu ⋮ > "Edit home screen", hold an empty spot of the home page, or hold an app >
@@ -78,7 +102,7 @@ calendars (`[proton]`, `[calendar1]`...) and the task server (`[caldav]`) there 
 - The Planner and the launcher share `cache/tasks.json`; each reloads it when the other
   changed it before it changes a task.
 - The calendar/task code is a copy of the Planner's (`src/planner/`, from branch
-  `claude/project-thread-lfjiiz`, commit 76b2aa6), unchanged; copy it again after changes there.
+  `claude/project-thread-lfjiiz`, commit 1482446), unchanged; copy it again after changes there.
 - Tapping an event opens the Planner on that day (`--view day --date`), a task in the Planner's task editor (`--task <id>`). A running Planner quits and the new start takes over (Planner 76b2aa6), so the options always apply.
 
 ## Build

@@ -7,6 +7,7 @@
 #include "diag.h"
 #include "planner/calendarstore.h"
 #include "planner/taskstore.h"
+#include "weather.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -20,6 +21,13 @@
 #include <QQuickImageProvider>
 #include <QQuickWindow>
 #include <QScreen>
+#include <QStyleHints>
+#include <QPointingDevice>
+#include <QTouchEvent>
+#ifndef INKPAD_DEVICE
+#include <qpa/qwindowsysteminterface.h>
+#endif
+#include <QMouseEvent>
 #include <QTimer>
 
 #include <functional>
@@ -205,6 +213,10 @@ int main(int argc, char *argv[])
     QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
 
     QGuiApplication app(argc, argv);
+    // M5: a finger tap on the E-Ink touch screen moves a few pixels; with Qt's default
+    // (about 10 px) lists in the widgets took taps as drags, so taps on events and tasks
+    // did nothing. Lists scroll only after a clear drag.
+    QGuiApplication::styleHints()->setStartDragDistance(qEnvironmentVariableIntegerValue("LAUNCHER_DRAG").value_or(48));
     g_platformHandler = qInstallMessageHandler(logHandler);
     // The environment variable did not take effect on the device (M1.1); set the rules
     // directly so the plugin's "Handle event type N" lines reach the log.
@@ -291,6 +303,10 @@ int main(int argc, char *argv[])
     static TaskStore *taskStore = new TaskStore(plannerDir, &app);
     engine.rootContext()->setContextProperty(QStringLiteral("calendarStore"), calendarStore);
     engine.rootContext()->setContextProperty(QStringLiteral("taskStore"), taskStore);
+    // M5: weather widget (Open-Meteo), place and units from the launcher config.
+    static Weather *weather = new Weather(root + launcher.configPath(), dataDir + QStringLiteral("/weather-cache.json"), &app);
+    QObject::connect(&launcher, &Launcher::changed, weather, &Weather::reloadConfig);
+    engine.rootContext()->setContextProperty(QStringLiteral("weather"), weather);
     engine.addImageProvider(QStringLiteral("icons"), new IconProvider(&launcher));
     // Tests: LAUNCHER_PAGE=apps|hidden|settings opens that page (screenshots).
     engine.rootContext()->setContextProperty(QStringLiteral("initialPage"), qEnvironmentVariable("LAUNCHER_PAGE"));
@@ -329,15 +345,25 @@ int main(int argc, char *argv[])
     });
 
     QObject::connect(&app, &QGuiApplication::applicationStateChanged, &launcher,
-                     [&launcher](Qt::ApplicationState s) {
+                     [&launcher, plannerDir](Qt::ApplicationState s) {
                          qInfo() << "application state" << int(s);
                          const bool active = s == Qt::ApplicationActive;
                          // Periodic network updates only while the home screen is in front.
                          calendarStore->setAutoRefresh(active);
                          taskStore->setAutoSync(active);
+                         weather->setAutoRefresh(active);
                          if (active) {
                              launcher.reload();
                              launcher.refreshReading();
+                             // The planner's settings screen may have changed config.ini.
+                             static QDateTime cfgStamp = QFileInfo(plannerDir + QStringLiteral("/config.ini")).lastModified();
+                             const QDateTime stamp = QFileInfo(plannerDir + QStringLiteral("/config.ini")).lastModified();
+                             if (stamp != cfgStamp) {
+                                 cfgStamp = stamp;
+                                 qInfo() << "planner config changed";
+                                 calendarStore->reloadConfig();
+                                 taskStore->reloadConfig();
+                             }
                              calendarStore->reloadIfChanged();
                              taskStore->reloadIfChanged();
                              const QDateTime stale = QDateTime::currentDateTime().addSecs(-30 * 60);
@@ -345,6 +371,8 @@ int main(int argc, char *argv[])
                                  calendarStore->refresh();
                              if (taskStore->configured() && (!taskStore->lastSync().isValid() || taskStore->lastSync() < stale))
                                  taskStore->sync();
+                             if (weather->configured() && (!weather->updated().isValid() || weather->updated() < stale))
+                                 weather->refresh();
                          }
                      });
 
@@ -352,6 +380,7 @@ int main(int argc, char *argv[])
     QTimer::singleShot(5000, &app, [] {
         calendarStore->refresh();
         taskStore->sync();
+        weather->refresh();
     });
 
     // Installed after the platform plugin, which sets its own handlers during start-up.
@@ -363,7 +392,36 @@ int main(int argc, char *argv[])
 
     if (qEnvironmentVariableIsSet("LAUNCHER_SCREENSHOT")) {
         auto *win = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
-        QTimer::singleShot(1500, &app, [win] {
+        // LAUNCHER_TAP=x,y[;x,y...]: finger taps (touch events, 15 px jitter like the
+        // E-Ink screen) 400 ms apart before the screenshot.
+        const QStringList taps = qEnvironmentVariable("LAUNCHER_TAP").split(QLatin1Char(';'), Qt::SkipEmptyParts);
+#ifndef INKPAD_DEVICE
+        static QPointingDevice *touch = new QPointingDevice(
+            QStringLiteral("test touch"), 99, QInputDevice::DeviceType::TouchScreen,
+            QPointingDevice::PointerType::Finger, QInputDevice::Capability::Position | QInputDevice::Capability::Area, 1, 0);
+        QWindowSystemInterface::registerInputDevice(touch);
+        for (int i = 0; i < taps.size(); ++i) {
+            const QStringList xy = taps[i].split(QLatin1Char(','));
+            if (xy.size() != 2)
+                continue;
+            const QPointF pt(xy[0].toDouble(), xy[1].toDouble());
+            QTimer::singleShot(800 + 400 * i, &app, [win, pt] {
+                auto send = [&](QEventPoint::State st, QPointF p) {
+                    QWindowSystemInterface::TouchPoint tp;
+                    tp.id = 1;
+                    tp.state = st;
+                    tp.area = QRectF(win->mapToGlobal(p) - QPointF(4, 4), QSizeF(8, 8));
+                    tp.normalPosition = QPointF(p.x() / win->width(), p.y() / win->height());
+                    tp.pressure = st == QEventPoint::State::Released ? 0 : 1;
+                    QWindowSystemInterface::handleTouchEvent<QWindowSystemInterface::SynchronousDelivery>(win, touch, {tp});
+                };
+                send(QEventPoint::State::Pressed, pt);
+                send(QEventPoint::State::Updated, pt + QPointF(9, 12));
+                send(QEventPoint::State::Released, pt + QPointF(9, 12));
+            });
+        }
+#endif
+        QTimer::singleShot(1500 + 400 * taps.size(), &app, [win] {
             win->grabWindow().save(qEnvironmentVariable("LAUNCHER_SCREENSHOT"));
             QCoreApplication::quit();
         });

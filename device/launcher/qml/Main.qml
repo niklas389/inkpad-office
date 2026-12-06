@@ -25,6 +25,7 @@ Window {
     property bool editing: false
     property var editDock: []            // dock entries while editing
     property int dockSel: -1
+    property bool weatherSettings: false
 
     function startEditing() {
         closeOverlays()
@@ -63,6 +64,7 @@ Window {
         if (initialPage === "editsel") editor.selected = 1
         if (initialPage === "editadd") editor.addCell = { col: 3, row: 5 }
         if (initialPage === "editdock") dockSel = 1
+        if (initialPage === "weather") { weatherSettings = true; weather.search("Frankfurt") }
         if (initialPage === "edittest") {   // development aid: scripted edits, then save
             const log = m => console.log("edittest: " + m)
             log("items " + editor.items.length + " grid " + editor.columns + "x" + editor.rows)
@@ -143,8 +145,8 @@ Window {
     Item {
         id: content
         anchors {
-            left: parent.left; right: parent.right; top: topBar.bottom; bottom: statusLine.top
-            leftMargin: root.pad; rightMargin: root.pad; topMargin: root.gap; bottomMargin: 8
+            left: parent.left; right: parent.right; top: topBar.bottom; bottom: dock.top
+            leftMargin: root.pad; rightMargin: root.pad; topMargin: root.gap; bottomMargin: root.gap
         }
 
         // ---------------- home page: configurable grid ----------------
@@ -170,6 +172,9 @@ Window {
                                    : modelData.widget === "calendar" ? calendarComp
                                    : modelData.widget === "tasks" ? tasksComp
                                    : modelData.widget === "notes" ? notesComp
+                                   : modelData.widget === "clock_analog" ? analogComp
+                                   : modelData.widget === "clock_digital" ? digitalComp
+                                   : modelData.widget === "weather" ? weatherComp
                                    : appComp
                     property var entry: modelData
                 }
@@ -178,6 +183,9 @@ Window {
             Component { id: calendarComp; CalendarWidget {} }
             Component { id: tasksComp; TaskWidget {} }
             Component { id: notesComp; NotesWidget {} }
+            Component { id: analogComp; ClockWidget { analog: true } }
+            Component { id: digitalComp; ClockWidget { analog: false } }
+            Component { id: weatherComp; WeatherWidget { onSettingsRequested: root.weatherSettings = true } }
             Component {
                 id: appComp
                 Tile {
@@ -245,6 +253,7 @@ Window {
             visible: root.editing
             dockSelected: root.dockSel >= 0
             onIconRequested: entry => { root.menuApp = entry; root.picker = "icon" }
+            onSettingsRequested: widget => { if (widget === "weather") root.weatherSettings = true }
             onDockAppPicked: entry => {
                 if (root.editDock.some(e => e.id === entry.id)) { launcher.notify(entry.title + " is already in the dock"); return }
                 root.editDock = root.editDock.concat([entry])
@@ -294,14 +303,22 @@ Window {
     }
 
     // ---------------- status line and floating dock ----------------
-    Text {
+    Rectangle {   // problems and short hints only (M5); the launcher clears them after 8 s
         id: statusLine
-        anchors { left: parent.left; right: parent.right; bottom: dock.top; margins: root.pad }
-        horizontalAlignment: Text.AlignHCenter
-        text: launcher.status
-        font.pixelSize: 26; color: "#444"
-        height: 34
-        visible: !(root.editing && root.dockSel >= 0)
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: dock.top; bottomMargin: 16 }
+        width: Math.min(parent.width - 2 * root.pad, statusText.implicitWidth + 48)
+        height: statusText.implicitHeight + 24
+        radius: height / 2
+        color: "white"; border.color: "black"; border.width: 2
+        visible: launcher.status !== "" && !(root.editing && root.dockSel >= 0)
+        Text {
+            id: statusText
+            anchors.centerIn: parent
+            width: Math.min(implicitWidth, parent.parent.width - 2 * root.pad - 48)
+            text: launcher.status
+            font.pixelSize: 26; wrapMode: Text.Wrap; horizontalAlignment: Text.AlignHCenter
+        }
+        MouseArea { anchors.fill: parent; onClicked: launcher.notify("") }
     }
     Row {   // dock actions while editing
         anchors { horizontalCenter: parent.horizontalCenter; bottom: dock.top; bottomMargin: 16 }
@@ -575,5 +592,14 @@ Window {
                 }
             }
         }
+    }
+
+    // Weather settings (M5): from the weather widget or "Settings…" in the editor
+    MouseArea { anchors.fill: parent; visible: root.weatherSettings; onClicked: {} }
+    WeatherSettings {
+        visible: root.weatherSettings
+        anchors { left: parent.left; right: parent.right; top: parent.top; margins: root.pad; topMargin: 120 }
+        anchors.bottom: dock.top; anchors.bottomMargin: 16
+        onClosed: root.weatherSettings = false
     }
 }

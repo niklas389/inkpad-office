@@ -72,6 +72,7 @@ public:
     // Planner on a view (day|week|month|tasks) and date; a running planner hands over to the new start.
     Q_INVOKABLE void openPlanner(const QString &view, const QDate &date);
     Q_INVOKABLE void openPlannerTask(const QString &taskId);   // task editor
+    Q_INVOKABLE void openPlannerEvent(const QString &uid, const QDate &date);
     // InkPad Notes: open a notebook folder / create one (a running app is only brought to the front).
     Q_INVOKABLE void openNotebook(const QString &path);
     Q_INVOKABLE void newNotebook();
@@ -79,6 +80,9 @@ public:
     // M4 on-device editing. items: [{widget | id, col, row, cols, rows}]; ids: dock apps in order.
     Q_INVOKABLE bool saveHome(int columns, int rows, const QVariantList &items);
     Q_INVOKABLE bool setDock(const QStringList &ids);
+    // Weather widget place (name "" keeps the place) and units ("celsius" | "fahrenheit").
+    Q_INVOKABLE bool setWeather(const QString &name, double latitude, double longitude, const QString &units);
+    QString configPath() const { return m_configPath; }
     Q_INVOKABLE bool setHidden(const QString &id, bool hidden);   // writes the config file
     Q_INVOKABLE bool setBootApp(const QString &id);               // "" = none
     Q_INVOKABLE bool setCalendarDays(int days);                   // 1, 2 or 7
@@ -128,4 +132,5 @@ private:
     QVariantMap m_reading;
     QVariantList m_notebooks;
     QString m_status;
+    class QTimer *m_statusTimer = nullptr;
 };

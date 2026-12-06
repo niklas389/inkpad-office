@@ -63,8 +63,15 @@ Rectangle {
             anchors { left: parent.left; verticalCenter: parent.verticalCenter }
             text: "Tasks" + (w.openCount > 0 ? "  " + w.openCount : "")
             font.pixelSize: 34; font.bold: true
+            font.underline: titleMa.pressed
+        }
+        MouseArea {   // header: open the planner's task view
+            id: titleMa
+            anchors { left: parent.left; top: parent.top; bottom: parent.bottom; right: syncBtn.left }
+            onClicked: launcher.openPlanner("tasks", new Date())
         }
         SmallButton {
+            id: syncBtn
             anchors { right: parent.right; verticalCenter: parent.verticalCenter }
             text: taskStore.busy ? "Syncing" : "Update"
             enabled: taskStore.configured && !taskStore.busy
@@ -82,6 +89,7 @@ Rectangle {
         anchors { left: parent.left; right: parent.right; top: rule.bottom; bottom: footer.top; margins: 20 }
         contentHeight: col.height
         boundsBehavior: Flickable.StopAtBounds
+        interactive: contentHeight > height + 2
         clip: true
         readonly property bool more: contentY + height < contentHeight - 2
         Column {
@@ -149,7 +157,12 @@ Rectangle {
                             font.pixelSize: 22; color: "#333"
                         }
                     }
+                    Rectangle {   // tap feedback
+                        anchors.fill: textCol; anchors.margins: -4
+                        visible: taskMa.pressed; color: "#dddddd"; radius: 6; z: -1
+                    }
                     MouseArea {
+                        id: taskMa
                         anchors.fill: textCol
                         onClicked: launcher.openPlannerTask(task.id)
                     }

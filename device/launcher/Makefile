@@ -15,8 +15,8 @@ RCC  = $(QT_HOST)/libexec/rcc
 QINC = $(QT_HOST)/include
 DLIB = $(DEVICE_ROOT)/usr/lib
 
-SRCS = src/main.cpp src/launcher.cpp src/diag.cpp src/planner/calendarstore.cpp src/planner/taskstore.cpp src/planner/icsparser.cpp
-MOCS = launcher planner/calendarstore planner/taskstore
+SRCS = src/main.cpp src/launcher.cpp src/diag.cpp src/weather.cpp src/planner/calendarstore.cpp src/planner/taskstore.cpp src/planner/icsparser.cpp
+MOCS = launcher weather planner/calendarstore planner/taskstore
 QT_INCS = -I$(QINC) -I$(QINC)/QtCore -I$(QINC)/QtGui -I$(QINC)/QtQml -I$(QINC)/QtQuick -I$(QINC)/QtNetwork
 ICAL_INC    ?= /usr/include/libical
 COMMON_FLAGS = -std=c++17 -O2 -fPIC -DQT_NO_DEBUG $(QT_INCS) -I$(ICAL_INC) -Isrc
@@ -40,7 +40,7 @@ build/gen/moc_%.cpp: src/%.h
 	@mkdir -p $(dir $@)
 	$(MOC) $(QT_INCS) $< -o $@
 
-build/gen/qrc_launcher.cpp: launcher.qrc $(wildcard qml/*.qml) $(wildcard icons/*.png)
+build/gen/qrc_launcher.cpp: launcher.qrc $(wildcard qml/*.qml) $(wildcard icons/*.png icons/weather/*.png icons/tags/*.svg)
 	@mkdir -p build/gen
 	$(RCC) --compress-algo zlib -name launcher launcher.qrc -o $@  # device Qt has no zstd
 
@@ -53,7 +53,7 @@ $(DEV_OUT): $(SRCS) $(GEN) $(wildcard src/*.h src/planner/*.h)
 
 $(HOST_OUT): $(SRCS) $(GEN) $(wildcard src/*.h src/planner/*.h)
 	@mkdir -p $(dir $@)
-	g++ $(COMMON_FLAGS) $(SRCS) $(GEN) -o $@ $(HOST_LDFLAGS) $(HOST_LIBS)
+	g++ $(COMMON_FLAGS) -I$(QINC)/QtGui/6.10.3 -I$(QINC)/QtGui/6.10.3/QtGui $(SRCS) $(GEN) -o $@ $(HOST_LDFLAGS) $(HOST_LIBS)
 
 dist: $(DEV_OUT)
 	rm -rf build/dist && mkdir -p build/dist/system/bin build/dist/system/config

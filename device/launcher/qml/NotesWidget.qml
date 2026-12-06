@@ -28,8 +28,15 @@ Rectangle {
         Text {
             anchors { left: parent.left; verticalCenter: parent.verticalCenter }
             text: "Notes"; font.pixelSize: 34; font.bold: true
+            font.underline: titleMa.pressed
+        }
+        MouseArea {   // header: open InkPad Notes
+            id: titleMa
+            anchors { left: parent.left; top: parent.top; bottom: parent.bottom; right: newBtn.left }
+            onClicked: launcher.launch("notes")
         }
         SmallButton {
+            id: newBtn
             anchors { right: parent.right; verticalCenter: parent.verticalCenter }
             text: "New notebook"
             onClicked: launcher.newNotebook()
@@ -46,6 +53,7 @@ Rectangle {
         anchors { left: parent.left; right: parent.right; top: rule.bottom; bottom: parent.bottom; margins: 20 }
         contentHeight: col.height
         boundsBehavior: Flickable.StopAtBounds
+        interactive: contentHeight > height + 2
         clip: true
         readonly property bool more: contentY + height < contentHeight - 2
         Column {
@@ -91,7 +99,11 @@ Rectangle {
                             font.pixelSize: 22; color: "#333"; elide: Text.ElideRight
                         }
                     }
-                    MouseArea { anchors.fill: parent; onClicked: launcher.openNotebook(modelData.path) }
+                    Rectangle {
+                        anchors.fill: parent; anchors.margins: -4
+                        visible: nbMa.pressed; color: "#dddddd"; radius: 6; z: -1
+                    }
+                    MouseArea { id: nbMa; anchors.fill: parent; onClicked: launcher.openNotebook(modelData.path) }
                 }
             }
         }

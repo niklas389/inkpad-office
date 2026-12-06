@@ -18,12 +18,15 @@ Item {
     property bool forDock: false      // picker adds an app to the dock
     signal iconRequested(var entry)
     signal dockAppPicked(var entry)
+    signal settingsRequested(string widget)
 
     readonly property var widgetNames: ({
-        continue_reading: "Continue reading", calendar: "Calendar", tasks: "Tasks", notes: "Notes"
+        continue_reading: "Continue reading", calendar: "Calendar", tasks: "Tasks", notes: "Notes",
+        clock_analog: "Clock (analog)", clock_digital: "Clock (digital)", weather: "Weather"
     })
     readonly property var widgetSizes: ({
-        continue_reading: [4, 1], calendar: [2, 2], tasks: [2, 2], notes: [2, 2]
+        continue_reading: [4, 1], calendar: [2, 2], tasks: [2, 2], notes: [2, 2],
+        clock_analog: [2, 2], clock_digital: [2, 1], weather: [2, 2]
     })
 
     function load() {
@@ -210,6 +213,11 @@ Item {
             text: "Icon…"
             onClicked: ed.iconRequested(ed.entryOf(actions.it.id))
         }
+        SmallButton {
+            visible: actions.it !== null && actions.it.widget === "weather"
+            text: "Settings…"
+            onClicked: ed.settingsRequested(actions.it.widget)
+        }
         Act { text: "Remove"; onClicked: ed.remove(ed.selected) }
     }
 
@@ -250,7 +258,7 @@ Item {
                     width: parent.width
                     spacing: 16
                     Repeater {
-                        model: ["calendar", "tasks", "notes", "continue_reading"]
+                        model: ["calendar", "tasks", "notes", "continue_reading", "weather", "clock_digital", "clock_analog"]
                         Tile {
                             width: 300; height: 110; fontSize: 30
                             label: ed.widgetNames[modelData]

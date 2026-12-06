@@ -8,10 +8,13 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLocalSocket>
+#include <memory>
 #include <functional>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSet>
+#include <QTimer>
 #include <QUrl>
 
 namespace {
@@ -386,8 +389,9 @@ void Launcher::reload()
             QVariantMap e;
             if (o.contains("widget")) {
                 const QString w = o.value("widget").toString();
-                if (w != QLatin1String("continue_reading") && w != QLatin1String("calendar")
-                    && w != QLatin1String("tasks") && w != QLatin1String("notes")) {
+                static const QStringList known{"continue_reading", "calendar", "tasks", "notes",
+                                               "clock_analog", "clock_digital", "weather"};
+                if (!known.contains(w)) {
                     qWarning() << "unknown widget" << w;
                     continue;
                 }
@@ -507,12 +511,42 @@ void Launcher::startWithArgs(const QString &id, const QStringList &args, bool ta
     const QVariantMap e = appEntry(id);
     if (e.isEmpty())
         return;
-    if (!takeover && isRunning(id)) {
-        // Arguments would not reach a running app (it is only brought to the front).
-        launch(id);
+    const QString path = e.value("path").toString(), title = e.value("title").toString();
+    if (isRunning(id)) {
+        // M5: NewTask does nothing for an app that is already running (taps on widget
+        // items seemed dead on the device), so its options would be lost. The planner
+        // quits when asked over its single-instance socket; then start it anew. Other
+        // apps are only brought to the front.
+        auto *sock = new QLocalSocket(this);
+        sock->connectToServer(QStringLiteral("inkpad-") + id);
+        if (!takeover || !sock->waitForConnected(500)) {
+            qInfo() << "  running, no hand-over:" << id;
+            sock->deleteLater();
+            launch(id);
+            return;
+        }
+        sock->write("quit\n");
+        sock->waitForBytesWritten(500);
+        sock->disconnectFromServer();
+        sock->deleteLater();
+        qInfo() << "  asked running" << id << "to quit";
+        auto *wait = new QTimer(this);
+        auto tries = std::make_shared<int>(0);
+        connect(wait, &QTimer::timeout, this, [=] {
+            if (isRunning(id) && ++*tries < 25)
+                return;
+            wait->deleteLater();
+            if (isRunning(id)) {
+                qWarning() << "  still running after quit request; bringing it to the front";
+                launch(id);
+            } else {
+                startApp(path, args, title);
+            }
+        });
+        wait->start(200);
         return;
     }
-    startApp(e.value("path").toString(), args, e.value("title").toString());
+    startApp(path, args, title);
 }
 
 void Launcher::openPlanner(const QString &view, const QDate &date)
@@ -524,6 +558,16 @@ void Launcher::openPlanner(const QString &view, const QDate &date)
     startWithArgs(QStringLiteral("planner"), args, true);
 }
 
+void Launcher::openPlannerEvent(const QString &uid, const QDate &date)
+{
+    QStringList args{QStringLiteral("--view"), QStringLiteral("day")};
+    if (date.isValid())
+        args << QStringLiteral("--date") << date.toString(Qt::ISODate);
+    if (!uid.isEmpty())
+        args << QStringLiteral("--event") << uid;
+    startWithArgs(QStringLiteral("planner"), args, true);
+}
+
 void Launcher::openPlannerTask(const QString &taskId)
 {
     startWithArgs(QStringLiteral("planner"), {QStringLiteral("--view"), QStringLiteral("tasks"),
@@ -532,12 +576,12 @@ void Launcher::openPlannerTask(const QString &taskId)
 
 void Launcher::openNotebook(const QString &path)
 {
-    startWithArgs(QStringLiteral("notes"), {QStringLiteral("--open"), path});
+    startWithArgs(QStringLiteral("notes"), {QStringLiteral("--open"), path}, true);
 }
 
 void Launcher::newNotebook()
 {
-    startWithArgs(QStringLiteral("notes"), {QStringLiteral("--new")});
+    startWithArgs(QStringLiteral("notes"), {QStringLiteral("--new")}, true);
 }
 
 // Notebooks: directories under /mnt/ext1/Notes with notebook.json (nested folders allowed;
@@ -602,8 +646,26 @@ bool Launcher::saveHome(int columns, int rows, const QVariantList &items)
     const bool ok = editConfig([&](QJsonObject &cfg) {
         cfg.insert("home", QJsonObject{{"columns", qBound(1, columns, 8)}, {"rows", qBound(1, rows, 12)}, {"items", arr}});
     });
-    setStatus(ok ? QStringLiteral("Home screen saved") : QStringLiteral("Could not save the home screen"));
+    if (ok)
+        qInfo() << "home screen saved";
+    else
+        setStatus(QStringLiteral("Could not save the home screen"));
     return ok;
+}
+
+bool Launcher::setWeather(const QString &name, double latitude, double longitude, const QString &units)
+{
+    qInfo() << "weather place ->" << name << units;
+    return editConfig([&](QJsonObject &cfg) {
+        QJsonObject w = cfg.value("weather").toObject();
+        if (!name.isEmpty()) {
+            w.insert("name", name);
+            w.insert("latitude", latitude);
+            w.insert("longitude", longitude);
+        }
+        w.insert("units", units == QLatin1String("fahrenheit") ? "fahrenheit" : "celsius");
+        cfg.insert("weather", w);
+    });
 }
 
 bool Launcher::setDock(const QStringList &ids)
@@ -628,6 +690,10 @@ void Launcher::startApp(const QString &path, const QStringList &args, const QStr
     const QByteArray p = path.toLocal8Bit();
     const QByteArray appname = QFileInfo(path).fileName().toLocal8Bit();
     qInfo() << "start" << path << args;
+    if (!QFileInfo::exists(dev(path))) {
+        setStatus(QStringLiteral("%1 is not installed (%2)").arg(title, path));
+        return;
+    }
 #ifdef INKPAD_DEVICE
     if (args.isEmpty()) {
         // Already running: bring it to the front instead of starting a second copy.
@@ -635,7 +701,7 @@ void Launcher::startApp(const QString &path, const QStringList &args, const QStr
         if (task >= 0) {
             const int rc = SetActiveTask(task, 0);
             qInfo() << "  SetActiveTask" << task << "->" << rc;
-            setStatus(QStringLiteral("Switched to %1").arg(title));
+            qInfo() << "  switched to" << title;
             return;
         }
         OpenBook(p.constData(), "", 0);
@@ -651,11 +717,15 @@ void Launcher::startApp(const QString &path, const QStringList &args, const QStr
         const QByteArray name = title.toLocal8Bit();
         const int rc = NewTask(p.constData(), argv.data(), appname.constData(), name.constData(), nullptr, 0);
         qInfo() << "  NewTask ->" << rc;
+        if (rc < 0)
+            setStatus(QStringLiteral("Could not start %1 (error %2)").arg(title).arg(rc));
     }
 #else
     Q_UNUSED(appname);
 #endif
-    setStatus(QStringLiteral("Starting %1").arg(title));
+#ifdef INKPAD_DEVICE
+    // (errors from NewTask are reported above)
+#endif
 }
 
 bool Launcher::isRunning(const QString &id) const
@@ -671,10 +741,21 @@ bool Launcher::isRunning(const QString &id) const
 #endif
 }
 
+// M5: the status line is only for problems and short hints; it clears itself.
 void Launcher::setStatus(const QString &s)
 {
+    qInfo().noquote() << "status:" << s;
     m_status = s;
     emit statusChanged();
+    if (!m_statusTimer) {
+        m_statusTimer = new QTimer(this);
+        m_statusTimer->setSingleShot(true);
+        connect(m_statusTimer, &QTimer::timeout, this, [this] {
+            m_status.clear();
+            emit statusChanged();
+        });
+    }
+    m_statusTimer->start(s.isEmpty() ? 0 : 8000);
 }
 
 // Reads the config file, applies change, writes it back atomically. Other keys are

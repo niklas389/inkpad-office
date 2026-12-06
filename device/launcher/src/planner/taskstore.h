@@ -57,6 +57,8 @@ public:
                             const QVariant &due);
     Q_INVOKABLE void remove(const QString &taskId);
     Q_INVOKABLE void sync();
+    // Rereads [caldav] from config.ini (after the settings screen changed it).
+    Q_INVOKABLE void reloadConfig();
 
     // The launcher and the planner share cache/tasks.json. Reload it when the
     // other program changed it (call before showing or changing tasks), and let the
@@ -92,6 +94,7 @@ private:
     };
 
     static void parseFields(Task &t);
+    void readConfig();
     QVariantMap toMap(const Task &t) const;
     Task *find(const QString &id);
 
