@@ -5,6 +5,7 @@
 #include <QElapsedTimer>
 #include <QImage>
 #include <QQuickPaintedItem>
+#include <QTimer>
 #include <vector>
 
 #include "inkcore/model.h"
@@ -42,7 +43,8 @@ protected:
 private:
     enum class Phase { Idle, Drawing, Erasing, Lasso, Moving };
     void rerenderAll();
-    void rerenderRegion(const inkcore::RectF &r);
+    void rerenderRegion(const inkcore::RectF &r, bool repaint = true);
+    void settle();  // pen idle: show grey ink through Qt, save, update buttons
     void updateGeometry();
     QPointF toPage(QPointF item) const;
     QPointF toScreen(float px, float py) const;
@@ -62,5 +64,10 @@ private:
     std::vector<inkcore::PointF> m_path;  // eraser path or lasso polygon (page units)
     QPointF m_moveStart, m_moveLast;
     QElapsedTimer m_clock;
-    int m_qtRepaintsPending = 0;
+    // Pen-up work (Qt repaint = slow e-ink refresh, saving, toolbar updates) is
+    // deferred until the pen has been idle, so writing several strokes in a row
+    // (a "T") is not slowed down. Live ink stays on screen meanwhile.
+    QTimer m_settle;
+    inkcore::RectF m_pendingRect;
+    bool m_pendingSave = false;
 };

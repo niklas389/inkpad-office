@@ -178,9 +178,9 @@ void NotesBackend::save() {
     else setStatus(QStringLiteral("Save failed: %1").arg(QString::fromStdString(err)));
 }
 
-void NotesBackend::edited() {
+void NotesBackend::edited(bool full) {
     save();
-    emit contentChanged();
+    if (full) emit contentChanged();
     emit historyChanged();
 }
 

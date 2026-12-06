@@ -18,6 +18,24 @@ PageCanvas::PageCanvas(QQuickItem *parent) : QQuickPaintedItem(parent) {
     setAntialiasing(false);
     setOpaquePainting(true);
     setFillColor(Qt::white);
+    m_settle.setSingleShot(true);
+    m_settle.setInterval(qEnvironmentVariableIntValue("INKNOTES_SETTLE_MS") > 0
+                             ? qEnvironmentVariableIntValue("INKNOTES_SETTLE_MS") : 900);
+    connect(&m_settle, &QTimer::timeout, this, &PageCanvas::settle);
+}
+
+void PageCanvas::settle() {
+    QElapsedTimer t;
+    t.start();
+    if (!m_pendingRect.empty()) {
+        const RectF &r = m_pendingRect;
+        update(QRect((int)(m_ox + r.x0 * m_scale) - 4, (int)(m_oy + r.y0 * m_scale) - 4,
+                     (int)((r.x1 - r.x0) * m_scale) + 8, (int)((r.y1 - r.y0) * m_scale) + 8));
+    }
+    m_pendingRect = RectF{};
+    if (m_pendingSave && m_backend) m_backend->edited(false);
+    m_pendingSave = false;
+    qInfo() << "settled (repaint queued, saved) in" << t.elapsed() << "ms";
 }
 
 void PageCanvas::setBackend(NotesBackend *b) {
@@ -64,6 +82,8 @@ static QImage toQImage(const GrayImage &g) {
 }
 
 void PageCanvas::rerenderAll() {
+    m_settle.stop();
+    m_pendingRect = RectF{};
     updateGeometry();
     Page *p = m_backend ? m_backend->page() : nullptr;
     if (!p) {
@@ -80,7 +100,7 @@ void PageCanvas::rerenderAll() {
     update();
 }
 
-void PageCanvas::rerenderRegion(const RectF &r) {
+void PageCanvas::rerenderRegion(const RectF &r, bool repaint) {
     Page *p = m_backend ? m_backend->page() : nullptr;
     if (!p || m_img.isNull() || r.empty()) return;
     int x0 = std::max(0, (int)std::floor(r.x0) - 2), y0 = std::max(0, (int)std::floor(r.y0) - 2);
@@ -89,6 +109,7 @@ void PageCanvas::rerenderRegion(const RectF &r) {
     GrayImage g(x1 - x0, y1 - y0);
     render_page(*p, g, RectF{(float)x0, (float)y0, (float)x1, (float)y1}, 1.0f);
     for (int y = 0; y < g.height; y++) memcpy(m_img.scanLine(y0 + y) + x0, &g.px[(size_t)y * g.width], (size_t)g.width);
+    if (!repaint) return;
     update(QRect((int)(m_ox + x0 * m_scale) - 2, (int)(m_oy + y0 * m_scale) - 2,
                  (int)((x1 - x0) * m_scale) + 4, (int)((y1 - y0) * m_scale) + 4));
 }
@@ -118,6 +139,7 @@ void PageCanvas::liveSegment(float ax, float ay, float bx, float by, float width
 
 void PageCanvas::begin(QPointF itemPos, float pressure) {
     if (!m_backend || !m_backend->editor()) return;
+    m_settle.stop();  // keep deferring while the user keeps writing
     QPointF pp = toPage(itemPos);
     const QString mode = m_backend->mode();
     m_path.clear();
@@ -202,12 +224,23 @@ void PageCanvas::end() {
     size_t page = (size_t)m_backend->pageIndex(), layer = m_backend->layer();
     switch (m_phase) {
     case Phase::Drawing: {
+        QElapsedTimer t;
+        t.start();
         RectF r = m_stroke->bounds();
+        size_t n = m_stroke->samples.size();
         ed->add_stroke(page, layer, m_stroke);
         m_stroke.reset();
-        rerenderRegion(r);
-        m_backend->edited();
-        qInfo() << "stroke committed";
+        if (m_fastInk && inkbridge::available()) {
+            // ink is already on screen: update the page image now (cheap, no
+            // screen refresh) and leave the Qt repaint and saving for later
+            rerenderRegion(r, false);
+            m_pendingRect.add(r);
+            m_pendingSave = true;
+            qInfo() << "stroke committed:" << n << "samples, pen-up work" << t.elapsed() << "ms";
+        } else {
+            rerenderRegion(r);
+            m_backend->edited(false);
+        }
         break;
     }
     case Phase::Erasing: {
@@ -241,6 +274,7 @@ void PageCanvas::end() {
     }
     m_path.clear();
     m_phase = Phase::Idle;
+    if (m_pendingSave || !m_pendingRect.empty()) m_settle.start();
 }
 
 void PageCanvas::touchEvent(QTouchEvent *e) {

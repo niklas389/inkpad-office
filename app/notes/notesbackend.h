@@ -79,7 +79,8 @@ public:
     float strokeWidth() const;
     const inkcore::Selection &selection() const { return m_sel; }
     void setSelection(const inkcore::Selection &s);
-    void edited();  // after any edit: save and notify
+    // after any edit: save and notify; full=false when the canvas already shows the change
+    void edited(bool full = true);
 
 signals:
     void notebooksChanged();
