@@ -119,7 +119,7 @@ Requested layout:
 - Main area: calendar and task widgets plus a configurable grid of apps.
 
 Outline (to be planned in detail after the test result):
-- Toolkit: Qt Quick on the `pocketbook2` QPA plugin, shared with the calendar app, once the calendar thread's Qt probe renders correctly; InkView C is the fallback.
+- Toolkit: Qt Quick on the `pocketbook2` QPA plugin, shared with the calendar app. Not blocked: taps, text and HTTPS work in Qt; only live pen ink is slow (see docs/phase0.md in PR 1 for the startup recipe).
 - Calendar/task widgets read the same local data as the calendar app (ICS cache and CalDAV VTODO), so the launcher needs no network code of its own.
 - Configuration in a JSON file on user storage (dock entries, grid size and order, widget slots); apps are discovered from `/mnt/ext1/applications` and the stock `view.json` list.
 - Fixed entries for Settings, Library fallback and USB, so stock functions stay reachable.
