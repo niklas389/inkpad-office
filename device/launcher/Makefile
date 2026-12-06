@@ -15,7 +15,7 @@ RCC  = $(QT_HOST)/libexec/rcc
 QINC = $(QT_HOST)/include
 DLIB = $(DEVICE_ROOT)/usr/lib
 
-SRCS = src/main.cpp src/launcher.cpp
+SRCS = src/main.cpp src/launcher.cpp src/diag.cpp
 MOCS = launcher
 QT_INCS = -I$(QINC) -I$(QINC)/QtCore -I$(QINC)/QtGui -I$(QINC)/QtQml -I$(QINC)/QtQuick
 COMMON_FLAGS = -std=c++17 -O2 -fPIC -DQT_NO_DEBUG $(QT_INCS) -Isrc

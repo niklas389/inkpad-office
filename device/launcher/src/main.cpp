@@ -4,6 +4,7 @@
 
 #include "launcher.h"
 #include "inkview_tasks.h"
+#include "diag.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -115,8 +116,11 @@ int main(int argc, char *argv[])
     qInfo() << "---- launcher start, pid" << getpid() << "ppid" << getppid() << "uid" << getuid()
             << "args" << args;   // monitor passes -i at boot; unknown arguments are ignored
 
-    if (QFileInfo::exists(dataDir + QStringLiteral("/disable")))
+    if (QFileInfo::exists(dataDir + QStringLiteral("/disable"))) {
+        // M1.6: log the stock home's kernel messages and processes for comparison.
+        diagForkLogger((dataDir + QStringLiteral("/stock-diag.log")).toLocal8Bit().constData(), 180);
         execStock(argv, "disable file present");
+    }
     const QString startsFile = dataDir + QStringLiteral("/starts");
     if (tooManyStarts(startsFile))
         execStock(argv, "3 starts within 2 minutes");
@@ -163,8 +167,7 @@ int main(int argc, char *argv[])
     const int kmsg = open("/dev/kmsg", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (kmsg < 0)
         qInfo() << "kmsg: cannot open:" << strerror(errno);
-    else
-        lseek(kmsg, 0, SEEK_END);   // only records written from now on
+    // M1.6: read the whole ring buffer (from boot), not only new records.
     auto *mirror = new QTimer(&app);
     QObject::connect(mirror, &QTimer::timeout, [tlogCopy, kmsg] {
         static qint64 offset = -1;
@@ -185,23 +188,11 @@ int main(int argc, char *argv[])
             qInfo() << "monitor.tlog: cannot open:" << src.errorString();
             offset = -2;
         }
-        if (kmsg >= 0) {
-            char buf[1024];
-            for (;;) {
-                const ssize_t n = read(kmsg, buf, sizeof buf - 1);
-                if (n <= 0) {
-                    if (n < 0 && errno == EPIPE)
-                        continue;   // records overwritten; next read gets the following one
-                    break;
-                }
-                buf[n] = 0;
-                const QByteArray rec(buf, int(n));
-                if (rec.contains("EVT_POINTER") || rec.contains("w2q:") || rec.endsWith("SYNC\n"))
-                    continue;   // touch and screen update noise
-                if (rec.contains("set_active") || rec.contains("U[") || rec.contains("task"))
-                    qInfo().noquote() << "kmsg:" << rec.trimmed();
-            }
-        }
+        if (kmsg >= 0 && diagDrainKmsg(kmsg, stderr) > 0)
+            diagProcs(stderr, "after home gesture");
+        static int ticks = 0;
+        if (++ticks == 3 || ticks == 15 || ticks == 60)
+            diagProcs(stderr, "launcher home");
     });
     mirror->start(1000);
 #endif
