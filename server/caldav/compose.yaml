@@ -1,0 +1,17 @@
+# Radicale CalDAV server for tasks (VTODO) and events created on the InkPad.
+# Based on the upstream compose file: https://github.com/Kozea/Radicale/blob/master/compose.yaml
+name: inkpad-caldav
+services:
+  radicale:
+    image: ghcr.io/kozea/radicale:3.9   # pin the minor version; check the tag list before upgrading
+    restart: unless-stopped
+    # Bound to localhost: publish it through your HTTPS reverse proxy, not as plain HTTP.
+    ports:
+      - "127.0.0.1:5232:5232"
+    volumes:
+      - ./config:/etc/radicale:ro
+      - ./data:/var/lib/radicale
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:5232/.web/"]
+      interval: 60s
+      timeout: 5s

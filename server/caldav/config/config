@@ -1,0 +1,22 @@
+# Radicale configuration for the InkPad project.
+# Full reference: https://radicale.org/master.html#configuration
+
+[server]
+hosts = 0.0.0.0:5232
+
+[auth]
+type = htpasswd
+htpasswd_filename = /etc/radicale/users
+htpasswd_encryption = bcrypt
+# Slows down password guessing.
+delay = 2
+
+[rights]
+# Each user can only read and write their own collections.
+type = owner_only
+
+[storage]
+filesystem_folder = /var/lib/radicale/collections
+
+[logging]
+level = info
