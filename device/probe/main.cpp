@@ -11,6 +11,7 @@
 #include <QPointingDevice>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQuickWindow>
 #include <QScreen>
 #include <QSysInfo>
 #include <QTabletEvent>
@@ -33,8 +34,20 @@ extern char **environ;
 // libraries (printf, pb_print_log) lands in the log as well.
 static QMutex g_logMutex;
 
-static void logHandler(QtMsgType, const QMessageLogContext &, const QString &msg)
+static QtMessageHandler g_platformHandler = nullptr;
+
+static void logHandler(QtMsgType type, const QMessageLogContext &ctx, const QString &msg)
 {
+    // Pass messages on to PocketBook's handler too (it installs one during start-up).
+    // Guard against recursion in case PocketBook's handler forwards to its predecessor (us).
+    static thread_local bool inPlatform = false;
+    if (inPlatform)
+        return;
+    if (g_platformHandler) {
+        inPlatform = true;
+        g_platformHandler(type, ctx, msg);
+        inPlatform = false;
+    }
     QMutexLocker lock(&g_logMutex);
     const QByteArray line = (QDateTime::currentDateTime().toString(Qt::ISODateWithMs) + ' ' + msg + '\n').toUtf8();
     ssize_t r = write(STDERR_FILENO, line.constData(), line.size());
@@ -207,9 +220,14 @@ private:
 
 int main(int argc, char *argv[])
 {
-    // The PocketBook monitor exports these; set them when started another way (e.g. SSH).
-    if (!qEnvironmentVariableIsSet("QT_QPA_PLATFORM"))
+    // Same start-up settings as PocketBook's own calendar.app (from its disassembly):
+    // QT_QPA_PLATFORM=pocketbook2, QSG_RENDER_LOOP=threaded, setuid allowed (apps are
+    // started with a different effective user) and the software scene graph.
+    if (!qEnvironmentVariableIsSet("QT_QPA_PLATFORM"))  // allows offscreen tests
         qputenv("QT_QPA_PLATFORM", "pocketbook2");
+    qputenv("QSG_RENDER_LOOP", "threaded");
+    QCoreApplication::setSetuidAllowed(true);
+    QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
     QCoreApplication::addLibraryPath(QStringLiteral("/ebrmain/plugins"));
 
     // Verbose Qt logging of plugin loading and the platform plugin, unless set by the caller.
@@ -235,7 +253,7 @@ int main(int argc, char *argv[])
     g_keepCrashHandlers = true;
     qInstallMessageHandler(logHandler);
 
-    qInfo() << "---- probe 4 start, pid" << getpid() << "uid" << getuid() << "ppid" << getppid();
+    qInfo() << "---- probe 5 start, pid" << getpid() << "uid" << getuid() << "ppid" << getppid();
     qInfo() << "parent:" << readProcFile("/proc/" + QByteArray::number(getppid()) + "/cmdline").replace('\0', ' ');
     for (int i = 0; i < argc; ++i)
         qInfo() << "argv[" << i << "]" << argv[i];
@@ -246,6 +264,10 @@ int main(int argc, char *argv[])
     qInfo() << "creating QGuiApplication";
     QGuiApplication app(argc, argv);
     g_started = true;
+    // The platform plugin replaces the message handler with one that logs to PocketBook's
+    // logger (discarded by default); install ours again and chain to it.
+    g_platformHandler = qInstallMessageHandler(logHandler);
+    qInfo() << "uid" << getuid() << "euid" << geteuid();
     qInfo() << "Qt runtime" << qVersion() << "built against" << QT_VERSION_STR
             << "platform" << QGuiApplication::platformName();
 
