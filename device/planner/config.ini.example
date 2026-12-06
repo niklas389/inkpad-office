@@ -14,12 +14,16 @@ refresh_minutes=30
 ; Any public iCal/ICS link works (webcal:// is fine). Proton itself may take up to
 ; 8 hours to publish changes; other providers have their own delays.
 ; name   = shown in the event details (default: the calendar's own name)
-; marker = optional short text put before every event title, e.g. A or *,
-;          to tell calendars apart on the greyscale screen
+; marker = optional short tag text, e.g. A
+; icon   = optional tag icon: work, home, family, people, birthday, holiday, travel,
+;          sport, school, health, food, music, car, star
+; The tag (grey chip with icon and/or text) is shown before every event of the calendar.
+; All of this can also be changed on the device: ⚙ in the planner.
 ; name and marker also work in [proton]. refresh_minutes in [proton] applies to all calendars.
 ;[calendar1]
 ;name=Work
 ;marker=W
+;icon=work
 ;ics_url=https://example.org/work.ics
 
 [caldav]
@@ -33,8 +37,10 @@ password=
 refresh_minutes=15
 
 [ui]
-; Language for dates and weekdays, e.g. de_DE or en_GB.
-locale=de_DE
+; Language: auto (the device language) or e.g. de_DE, en_GB.
+locale=auto
+; View on start: day, week, month or tasks.
+default_view=week
 ; Hours shown in the week view; widened automatically if events fall outside.
 day_start_hour=7
 day_end_hour=22

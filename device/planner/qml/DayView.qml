@@ -73,8 +73,13 @@ Item {
                 }
                 Column {
                     x: 330; y: 20; width: parent.width - 340
-                    Text { width: parent.width; elide: Text.ElideRight; font.pixelSize: root.fontBody; font.bold: true
-                           text: modelData.title }
+                    Row {
+                        width: parent.width; spacing: 10
+                        Tag { id: dTag; size: 40; anchors.verticalCenter: parent.verticalCenter
+                              marker: modelData.marker; icon: modelData.icon }
+                        Text { width: parent.width - dTag.width - (dTag.shown ? 10 : 0); elide: Text.ElideRight
+                               font.pixelSize: root.fontBody; font.bold: true; text: modelData.title }
+                    }
                     Text { width: parent.width; elide: Text.ElideRight; font.pixelSize: root.fontSmall
                            visible: text.length > 0; text: modelData.location }
                 }

@@ -16,7 +16,17 @@ const de = {
     "Up to date": "Kalender aktuell", "Showing saved calendar": "Gespeicherter Kalender",
     "Updating...": "Kalender wird aktualisiert …", "Tasks up to date": "Aufgaben aktuell",
     "Tasks: syncing...": "Aufgaben werden synchronisiert …", "Tasks: saved copy": "Aufgaben: gespeicherte Kopie",
-    "(no title)": "(ohne Titel)", "Calendar": "Kalender",
+    "(no title)": "(ohne Titel)", "Calendar": "Kalender", "Settings": "Einstellungen", "Language": "Sprache",
+    "Device language": "Gerätesprache", "Start view": "Startansicht", "Week view hours": "Stunden in der Wochenansicht",
+    "Calendars": "Kalender", "Edit": "Bearbeiten", "Add calendar": "Kalender hinzufügen",
+    "Update every": "Aktualisieren alle", "Task server": "Aufgaben-Server", "Not set": "Nicht eingetragen",
+    "Address of your CalDAV home folder, e.g. https://dav.example.org/niklas/":
+        "Adresse deines CalDAV-Ordners, z. B. https://dav.example.org/niklas/",
+    "User name": "Benutzername", "Password": "Passwort",
+    "Changing the address removes tasks not yet sent.":
+        "Eine neue Adresse verwirft noch nicht gesendete Aufgaben.",
+    "Name": "Name", "Link (ICS or webcal)": "Link (ICS oder webcal)",
+    "Tag text (optional, e.g. A)": "Markierungstext (optional, z. B. A)", "Tag icon": "Markierungssymbol",
     "Tasks: no server set ([caldav] in config.ini)": "Aufgaben: kein Server eingetragen ([caldav] in config.ini)",
     "Update failed: the link did not return a calendar.": "Aktualisierung fehlgeschlagen: Der Link liefert keinen Kalender."
 };

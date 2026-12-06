@@ -36,11 +36,13 @@ public:
     Q_INVOKABLE QVariantList calendars() const;
 
     // Events overlapping [from, to), as maps: title, location, description, start, end,
-    // allDay, calendar (name). title starts with the calendar's marker, if it has one.
+    // allDay, uid, calendar (name), marker, icon (the calendar's tag).
     Q_INVOKABLE QVariantList eventsBetween(const QDateTime &from, const QDateTime &to) const;
     // Number of events per day for a range of days, starting at the date of `from`.
     Q_INVOKABLE QVariantList countsPerDay(const QDateTime &from, int days) const;
     Q_INVOKABLE void refresh();
+    // Rereads config.ini (after the settings screen changed it) and updates.
+    Q_INVOKABLE void reloadConfig();
     // Reread cache files the planner updated; periodic refresh on/off.
     Q_INVOKABLE void reloadIfChanged();
     void setAutoRefresh(bool on) { on ? m_timer.start() : m_timer.stop(); }
@@ -53,7 +55,8 @@ private:
         QString configName;
         QString feedName; // the feed's X-WR-CALNAME
         QString name;     // shown: configName, else feedName, else "Calendar N"
-        QString marker;   // optional short prefix for titles, e.g. "A"
+        QString marker;   // optional short tag text, e.g. "A"
+        QString icon;     // optional tag icon name (qml/icons/<name>.svg)
         QString url;
         QString cacheFile;
         QList<CalendarEvent> events;
@@ -62,6 +65,7 @@ private:
         bool loaded = false;
     };
 
+    void readConfig();
     void loadCache(Source &s);
     bool apply(Source &s, const QByteArray &ics, const QDateTime &fetchedAt);
     void rebuild();
@@ -71,6 +75,7 @@ private:
     QString m_dir;
     QList<Source> m_sources;
     int m_pending = 0;
+    bool m_configPending = false;
     bool m_anyFetched = false;
     QNetworkAccessManager m_net;
     QTimer m_timer;

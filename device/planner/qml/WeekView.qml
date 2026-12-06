@@ -16,7 +16,7 @@ Item {
 
     // Visible hours: the configured range, widened to fit this week's events.
     readonly property var hours: {
-        let first = dayStartHour, last = dayEndHour;
+        let first = settings.dayStartHour, last = settings.dayEndHour;
         for (const e of events) {
             if (e.allDay) continue;
             if (root.sameDay(e.start, e.end) || +e.end === +root.addDays(root.dayStart(e.start), 1)) {
@@ -101,7 +101,9 @@ Item {
                 model: parent.items.slice(0, 3)
                 Rectangle {
                     width: parent.width; height: 40; color: "black"; radius: 6
-                    Text { anchors { fill: parent; leftMargin: 8; rightMargin: 4 }
+                    Tag { id: adTag; x: 4; anchors.verticalCenter: parent.verticalCenter; size: 32
+                          marker: modelData.marker; icon: modelData.icon }
+                    Text { anchors { fill: parent; leftMargin: adTag.width + 10; rightMargin: 4 }
                            verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight
                            color: "white"; font.pixelSize: 24; text: modelData.title }
                     TapHandler { onTapped: root.showEvent(modelData) }
@@ -151,12 +153,21 @@ Item {
                     height: Math.max(44, Math.min(parent.height, yBottom) - Math.max(0, yTop) - 2)
                     color: "white"; border.color: "black"; border.width: 3; radius: 6
                     clip: true
-                    Text {
+                    Column {
                         anchors { fill: parent; margins: 6 }
-                        wrapMode: Text.Wrap; elide: Text.ElideRight
-                        font.pixelSize: 24
-                        text: "<b>" + root.timeText(modelData.ev.start) + "</b> " + modelData.ev.title
-                        textFormat: Text.StyledText
+                        spacing: 2
+                        Row {
+                            spacing: 6
+                            Tag { size: 28; marker: modelData.ev.marker; icon: modelData.ev.icon }
+                            Text { font.pixelSize: 24; font.bold: true; text: root.timeText(modelData.ev.start) }
+                        }
+                        Text {
+                            width: parent.width
+                            height: Math.max(0, parent.height - 32)
+                            wrapMode: Text.Wrap; elide: Text.ElideRight
+                            font.pixelSize: 24
+                            text: modelData.ev.title
+                        }
                     }
                     TapHandler { onTapped: root.showEvent(modelData.ev) }
                 }

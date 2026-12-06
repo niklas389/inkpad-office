@@ -69,14 +69,20 @@ Item {
                     x: 8; y: 62; width: parent.width - 16
                     Repeater {
                         model: cell.dayEvents.slice(0, month.maxLines)
-                        Text {
+                        Row {
                             property var ev: modelData
-                            width: parent.width
-                            elide: Text.ElideRight
-                            font.pixelSize: 26
-                            font.bold: modelData.allDay
-                            color: cell.inMonth ? "black" : "#777777"
-                            text: (modelData.allDay ? "" : root.timeText(modelData.start) + " ") + modelData.title
+                            width: parent.width; spacing: 4
+                            Tag { id: mTag; size: 28; anchors.verticalCenter: parent.verticalCenter
+                                  marker: modelData.marker; icon: modelData.icon
+                                  opacity: cell.inMonth ? 1 : 0.5 }
+                            Text {
+                                width: parent.width - mTag.width - (mTag.shown ? 4 : 0)
+                                elide: Text.ElideRight
+                                font.pixelSize: 26
+                                font.bold: modelData.allDay
+                                color: cell.inMonth ? "black" : "#777777"
+                                text: (modelData.allDay ? "" : root.timeText(modelData.start) + " ") + modelData.title
+                            }
                         }
                     }
                     Text {

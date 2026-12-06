@@ -9,5 +9,23 @@
         <file alias="TaskRow.qml">qml/TaskRow.qml</file>
         <file alias="TaskEditor.qml">qml/TaskEditor.qml</file>
         <file alias="Strings.js">qml/Strings.js</file>
+        <file alias="icons/birthday.svg">qml/icons/birthday.svg</file>
+        <file alias="icons/car.svg">qml/icons/car.svg</file>
+        <file alias="icons/family.svg">qml/icons/family.svg</file>
+        <file alias="icons/food.svg">qml/icons/food.svg</file>
+        <file alias="icons/health.svg">qml/icons/health.svg</file>
+        <file alias="icons/holiday.svg">qml/icons/holiday.svg</file>
+        <file alias="icons/home.svg">qml/icons/home.svg</file>
+        <file alias="icons/music.svg">qml/icons/music.svg</file>
+        <file alias="icons/people.svg">qml/icons/people.svg</file>
+        <file alias="icons/school.svg">qml/icons/school.svg</file>
+        <file alias="icons/sport.svg">qml/icons/sport.svg</file>
+        <file alias="icons/star.svg">qml/icons/star.svg</file>
+        <file alias="icons/travel.svg">qml/icons/travel.svg</file>
+        <file alias="icons/work.svg">qml/icons/work.svg</file>
+        <file alias="Tag.qml">qml/Tag.qml</file>
+        <file alias="SettingsView.qml">qml/SettingsView.qml</file>
+        <file alias="CalendarEditor.qml">qml/CalendarEditor.qml</file>
+        <file alias="Field.qml">qml/Field.qml</file>
     </qresource>
 </RCC>

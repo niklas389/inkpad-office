@@ -19,9 +19,15 @@ CalendarStore::CalendarStore(const QString &dataDir, QObject *parent)
     : QObject(parent), m_dir(dataDir)
 {
     QDir().mkpath(m_dir + QStringLiteral("/cache"));
-    QSettings cfg(m_dir + QStringLiteral("/config.ini"), QSettings::IniFormat);
+    m_timer.callOnTimeout(this, &CalendarStore::refresh);
+    readConfig();
+}
 
-    auto add = [&](const QString &section, const QString &cacheName) {
+void CalendarStore::readConfig()
+{
+    QSettings cfg(m_dir + QStringLiteral("/config.ini"), QSettings::IniFormat);
+    QList<Source> sources;
+    auto add = [&](const QString &section) {
         const QString url = cfg.value(section + QStringLiteral("/ics_url")).toString().trimmed();
         if (url.isEmpty())
             return;
@@ -29,19 +35,18 @@ CalendarStore::CalendarStore(const QString &dataDir, QObject *parent)
         s.url = url;
         s.configName = cfg.value(section + QStringLiteral("/name")).toString().trimmed();
         s.marker = cfg.value(section + QStringLiteral("/marker")).toString().trimmed();
-        s.cacheFile = m_dir + QStringLiteral("/cache/") + cacheName;
-        m_sources.append(s);
+        s.icon = cfg.value(section + QStringLiteral("/icon")).toString().trimmed();
+        s.cacheFile = m_dir + QStringLiteral("/cache/") + section + QStringLiteral(".ics");
+        sources.append(s);
     };
-    add(QStringLiteral("proton"), QStringLiteral("proton.ics"));
+    add(QStringLiteral("proton"));
     // [calendar1] ... [calendar20]; gaps are allowed.
-    for (int i = 1; i <= 20; ++i) {
-        const QString sec = QStringLiteral("calendar%1").arg(i);
-        add(sec, sec + QStringLiteral(".ics"));
-    }
+    for (int i = 1; i <= 20; ++i)
+        add(QStringLiteral("calendar%1").arg(i));
+    m_sources = sources;
 
     const int minutes = qMax(5, cfg.value(QStringLiteral("proton/refresh_minutes"), 30).toInt());
     m_timer.setInterval(minutes * 60 * 1000);
-    connect(&m_timer, &QTimer::timeout, this, &CalendarStore::refresh);
     m_timer.start();
 
     bool anyCache = false;
@@ -54,6 +59,17 @@ CalendarStore::CalendarStore(const QString &dataDir, QObject *parent)
         setStatus(QStringLiteral("No calendar link set. Put ics_url into %1/config.ini").arg(m_dir));
     else if (anyCache)
         setStatus(QStringLiteral("Showing saved calendar"));
+}
+
+void CalendarStore::reloadConfig()
+{
+    if (m_busy) {
+        // Replies refer to sources by index; apply the new config once they are in.
+        m_configPending = true;
+        return;
+    }
+    readConfig();
+    refresh();
 }
 
 void CalendarStore::setStatus(const QString &s)
@@ -174,8 +190,13 @@ void CalendarStore::refresh()
                 }
                 s.fetchedAt = QFileInfo(s.cacheFile).lastModified(); // see reloadIfChanged
             }
-            if (--m_pending == 0)
+            if (--m_pending == 0) {
                 finishRefresh();
+                if (m_configPending) {
+                    m_configPending = false;
+                    reloadConfig();
+                }
+            }
         });
     }
 }
@@ -200,7 +221,8 @@ QVariantList CalendarStore::calendars() const
 {
     QVariantList out;
     for (const Source &s : m_sources)
-        out.append(QVariantMap{{QStringLiteral("name"), s.name}, {QStringLiteral("marker"), s.marker}});
+        out.append(QVariantMap{{QStringLiteral("name"), s.name}, {QStringLiteral("marker"), s.marker},
+                               {QStringLiteral("icon"), s.icon}});
     return out;
 }
 
@@ -209,8 +231,11 @@ QVariantMap CalendarStore::toMap(int index) const
     const CalendarEvent &e = m_events[index];
     const Source &s = m_sources[m_eventSource[index]];
     return {
-        {QStringLiteral("title"), s.marker.isEmpty() ? e.title : s.marker + QLatin1Char(' ') + e.title},
+        {QStringLiteral("title"), e.title},
+        {QStringLiteral("uid"), e.uid},
         {QStringLiteral("calendar"), s.name},
+        {QStringLiteral("marker"), s.marker},
+        {QStringLiteral("icon"), s.icon},
         {QStringLiteral("location"), e.location},
         {QStringLiteral("description"), e.description},
         {QStringLiteral("start"), e.start},

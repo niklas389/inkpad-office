@@ -17,8 +17,8 @@ RCC  = $(QT_HOST)/libexec/rcc
 QINC = $(QT_HOST)/include
 DLIB = $(DEVICE_ROOT)/usr/lib
 
-SRCS = src/main.cpp src/calendarstore.cpp src/icsparser.cpp src/taskstore.cpp
-MOCS = calendarstore taskstore
+SRCS = src/main.cpp src/calendarstore.cpp src/icsparser.cpp src/taskstore.cpp src/settings.cpp
+MOCS = calendarstore taskstore settings
 QT_INCS = -I$(QINC) -I$(QINC)/QtCore -I$(QINC)/QtGui -I$(QINC)/QtQml -I$(QINC)/QtQuick -I$(QINC)/QtNetwork
 COMMON_FLAGS = -std=c++17 -O2 -fPIC -DQT_NO_DEBUG $(QT_INCS) -I$(ICAL_INC) -Isrc
 

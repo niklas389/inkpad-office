@@ -40,21 +40,6 @@ Rectangle {
     color: "#80ffffff"
     MouseArea { anchors.fill: parent } // swallow taps on the dimmed background
 
-    component Field: Rectangle {
-        property alias input: inner
-        height: 96
-        border.color: "black"; border.width: 3; radius: 8
-        TextInput {
-            id: inner
-            anchors { fill: parent; margins: 20 }
-            font.pixelSize: root.fontBody
-            clip: true
-            // Ask the platform (PocketBook keyboard) for input when focused.
-            onActiveFocusChanged: if (activeFocus) Qt.inputMethod.show()
-        }
-        TapHandler { onTapped: inner.forceActiveFocus() }
-    }
-
     Rectangle {
         anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 140 }
         width: parent.width - 120

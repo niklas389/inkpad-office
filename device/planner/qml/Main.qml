@@ -12,6 +12,7 @@ Window {
     color: "white"
     title: "Planner"
 
+    readonly property string uiLocale: settings.locale
     readonly property var loc: Qt.locale(uiLocale)
     readonly property int pad: 24
     readonly property int fontBody: 34
@@ -30,6 +31,12 @@ Window {
     // --task <id>: open that task (from a link in the notes app).
     Component.onCompleted: {
         if (view === "newtask") { view = "tasks"; newTask("", root.dayStart(anchor)); }
+        if (startEvent !== "") {
+            // --event <uid> --date D: open the day with that event's popup.
+            const evs = calendar.eventsBetween(root.dayStart(anchor), root.addDays(root.dayStart(anchor), 1));
+            for (let i = 0; i < evs.length; ++i)
+                if (evs[i].uid === startEvent) { selected = evs[i]; break; }
+        }
         if (startTask !== "") {
             const t = tasks.taskById(startTask);
             view = "tasks";
@@ -87,6 +94,8 @@ Window {
     readonly property string periodTitle: {
         if (view === "tasks")
             return t("Tasks");
+        if (view === "settings")
+            return t("Settings");
         if (view === "day")
             return anchor.toLocaleDateString(loc, Locale.LongFormat);
         if (view === "week") {
@@ -116,10 +125,12 @@ Window {
             Row {
                 anchors.right: parent.right
                 spacing: 12
-                Btn { text: "◀"; minWidth: 92; visible: root.view !== "tasks"; onClicked: root.step(-1) }
-                Btn { text: root.t("Today"); visible: root.view !== "tasks"; onClicked: root.anchor = new Date() }
-                Btn { text: "▶"; minWidth: 92; visible: root.view !== "tasks"; onClicked: root.step(1) }
+                Btn { text: "◀"; minWidth: 92; visible: root.view !== "tasks" && root.view !== "settings"; onClicked: root.step(-1) }
+                Btn { text: root.t("Today"); visible: root.view !== "tasks" && root.view !== "settings"; onClicked: root.anchor = new Date() }
+                Btn { text: "▶"; minWidth: 92; visible: root.view !== "tasks" && root.view !== "settings"; onClicked: root.step(1) }
                 Btn { text: "⟳"; minWidth: 92; onClicked: root.refreshAll() }
+                Btn { text: "⚙"; minWidth: 92; checked: root.view === "settings"
+                      onClicked: root.view = root.view === "settings" ? settings.defaultView : "settings" }
                 Btn { text: "✕"; minWidth: 92; onClicked: Qt.quit() }
             }
         }
@@ -139,7 +150,8 @@ Window {
                   bottom: statusBar.top; leftMargin: pad; rightMargin: pad }
         source: root.view === "day" ? "DayView.qml"
               : root.view === "week" ? "WeekView.qml"
-              : root.view === "tasks" ? "TasksView.qml" : "MonthView.qml"
+              : root.view === "tasks" ? "TasksView.qml"
+              : root.view === "settings" ? "SettingsView.qml" : "MonthView.qml"
     }
 
     // ---- status ----
@@ -194,9 +206,14 @@ Window {
                                              + "\n" + root.rangeText(root.selected) : "" }
                 Text { width: parent.width; wrapMode: Text.Wrap; font.pixelSize: root.fontBody
                        visible: text.length > 0; text: root.selected ? root.selected.location : "" }
-                Text { width: parent.width; wrapMode: Text.Wrap; font.pixelSize: root.fontSmall
-                       visible: calendar.calendars().length > 1 && root.selected !== null
-                       text: root.selected ? root.t("Calendar") + ": " + root.selected.calendar : "" }
+                Row {
+                    spacing: 12
+                    visible: root.selected !== null && (calendar.calendars().length > 1 || root.selected.marker !== "" || root.selected.icon !== "")
+                    Tag { size: 40; anchors.verticalCenter: parent.verticalCenter
+                          marker: root.selected ? root.selected.marker : ""; icon: root.selected ? root.selected.icon : "" }
+                    Text { font.pixelSize: root.fontSmall; anchors.verticalCenter: parent.verticalCenter
+                           text: root.selected ? root.t("Calendar") + ": " + root.selected.calendar : "" }
+                }
                 Text { width: parent.width; wrapMode: Text.Wrap; font.pixelSize: root.fontSmall
                        visible: text.length > 0; maximumLineCount: 18; elide: Text.ElideRight
                        text: root.selected ? root.selected.description : "" }

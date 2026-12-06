@@ -33,10 +33,18 @@ Files on the device (`applications/inkpad-planner/`): `config.ini`, `cache/proto
 - If a task was changed both here and elsewhere, the server version wins and the status
   bar names the task.
 
+## Settings
+
+⚙ opens the settings: language (device language by default), start view, week view
+hours, calendars (name, link, tag text and icon; add and remove), update interval and the
+task server. Changes are written to `config.ini` at once. Saving rewrites the file, so
+comments in it are lost.
+
 ## Start options
 
 `inkpad-planner.app --view day|week|month|tasks --date YYYY-MM-DD` opens a view on a date
-(the home screen widgets use this); `--task <id>` opens a task (id as in `cache/tasks.json`;
+(the home screen widgets use this); `--event <uid>` with `--date` opens that event's
+popup; `--task <id>` opens a task (id as in `cache/tasks.json`;
 links from the notes app). Starting the planner while it runs asks the running copy to
 quit, so the new options apply. The launcher shares `cache/tasks.json` and the calendar
 caches; both programs reread them before changing tasks and when they come to the front.

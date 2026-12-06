@@ -4,6 +4,7 @@
 // each step is needed on firmware 6.11.
 
 #include "calendarstore.h"
+#include "settings.h"
 #include "taskstore.h"
 
 #include <QDateTime>
@@ -106,6 +107,8 @@ int main(int argc, char *argv[])
 
     CalendarStore calendar(dataDir);
     TaskStore tasks(dataDir);
+    Settings settings(dataDir);
+    qInfo().noquote() << "ui language:" << settings.locale();
 
     QQmlApplicationEngine engine;
     engine.addImportPath(QStringLiteral("/ebrmain/qml"));
@@ -117,18 +120,13 @@ int main(int argc, char *argv[])
     const QSize screen = offscreen ? QSize(1404, 1872) : app.primaryScreen()->size();
     engine.rootContext()->setContextProperty(QStringLiteral("windowWidth"), screen.width());
     engine.rootContext()->setContextProperty(QStringLiteral("windowHeight"), screen.height());
-    QSettings cfg(dataDir + QStringLiteral("/config.ini"), QSettings::IniFormat);
-    engine.rootContext()->setContextProperty(
-        QStringLiteral("uiLocale"), cfg.value(QStringLiteral("ui/locale"), QStringLiteral("en_GB")).toString());
-    engine.rootContext()->setContextProperty(
-        QStringLiteral("dayStartHour"), cfg.value(QStringLiteral("ui/day_start_hour"), 7).toInt());
-    engine.rootContext()->setContextProperty(
-        QStringLiteral("dayEndHour"), cfg.value(QStringLiteral("ui/day_end_hour"), 22).toInt());
+    engine.rootContext()->setContextProperty(QStringLiteral("settings"), &settings);
     // Start view and date: "--view day|week|month|tasks" and "--date YYYY-MM-DD" (used by
     // the launcher's widgets), else PLANNER_VIEW / PLANNER_DATE, else week view of today.
-    QString startView = qEnvironmentVariable("PLANNER_VIEW", QStringLiteral("week"));
+    QString startView = qEnvironmentVariable("PLANNER_VIEW", settings.defaultView());
     QString startDateText = qEnvironmentVariable("PLANNER_DATE");
-    QString startTask; // --task <id from cache/tasks.json>: open that task in the editor
+    QString startTask;  // --task <id from cache/tasks.json>: open that task in the editor
+    QString startEvent; // --event <uid> (with --date): open that event's popup
     const QStringList args = app.arguments();
     for (int i = 1; i + 1 < args.size(); ++i) {
         if (args[i] == QLatin1String("--view"))
@@ -137,9 +135,12 @@ int main(int argc, char *argv[])
             startDateText = args[++i];
         else if (args[i] == QLatin1String("--task"))
             startTask = args[++i];
+        else if (args[i] == QLatin1String("--event"))
+            startEvent = args[++i];
     }
     const QDate startDay = QDate::fromString(startDateText, Qt::ISODate);
     engine.rootContext()->setContextProperty(QStringLiteral("startTask"), startTask);
+    engine.rootContext()->setContextProperty(QStringLiteral("startEvent"), startEvent);
     engine.rootContext()->setContextProperty(QStringLiteral("startView"), startView);
     engine.rootContext()->setContextProperty(
         QStringLiteral("startDate"),

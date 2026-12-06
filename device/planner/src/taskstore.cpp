@@ -183,6 +183,34 @@ QList<DavResponse> parseMultistatus(const QByteArray &xml)
 TaskStore::TaskStore(const QString &dataDir, QObject *parent)
     : QObject(parent), m_dir(dataDir)
 {
+    connect(&m_timer, &QTimer::timeout, this, &TaskStore::sync);
+    readConfig();
+    load();
+    setStatus(configured() ? QStringLiteral("Tasks: saved copy")
+                           : QStringLiteral("Tasks: no server set ([caldav] in config.ini)"));
+}
+
+void TaskStore::reloadConfig()
+{
+    const QUrl oldHome = m_home;
+    readConfig();
+    if (m_home != oldHome) {
+        // Another server or account: the cached lists and tasks belong to the old one.
+        // Changes not yet sent are dropped with them.
+        m_lists.clear();
+        m_tasks.clear();
+        save();
+        ++m_revision;
+        emit changed();
+    }
+    if (configured())
+        sync();
+    else
+        setStatus(QStringLiteral("Tasks: no server set ([caldav] in config.ini)"));
+}
+
+void TaskStore::readConfig()
+{
     QSettings cfg(m_dir + QStringLiteral("/config.ini"), QSettings::IniFormat);
     QString url = cfg.value(QStringLiteral("caldav/url")).toString().trimmed();
     if (!url.isEmpty() && !url.endsWith(QLatin1Char('/')))
@@ -193,12 +221,7 @@ TaskStore::TaskStore(const QString &dataDir, QObject *parent)
     const int minutes = qMax(5, cfg.value(QStringLiteral("caldav/refresh_minutes"), 15).toInt());
 
     m_timer.setInterval(minutes * 60 * 1000);
-    connect(&m_timer, &QTimer::timeout, this, &TaskStore::sync);
     m_timer.start();
-
-    load();
-    setStatus(configured() ? QStringLiteral("Tasks: saved copy")
-                           : QStringLiteral("Tasks: no server set ([caldav] in config.ini)"));
 }
 
 void TaskStore::setStatus(const QString &s)
