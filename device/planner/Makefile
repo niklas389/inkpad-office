@@ -17,8 +17,8 @@ RCC  = $(QT_HOST)/libexec/rcc
 QINC = $(QT_HOST)/include
 DLIB = $(DEVICE_ROOT)/usr/lib
 
-SRCS = src/main.cpp src/calendarstore.cpp src/icsparser.cpp
-MOCS = calendarstore
+SRCS = src/main.cpp src/calendarstore.cpp src/icsparser.cpp src/taskstore.cpp
+MOCS = calendarstore taskstore
 QT_INCS = -I$(QINC) -I$(QINC)/QtCore -I$(QINC)/QtGui -I$(QINC)/QtQml -I$(QINC)/QtQuick -I$(QINC)/QtNetwork
 COMMON_FLAGS = -std=c++17 -O2 -fPIC -DQT_NO_DEBUG $(QT_INCS) -I$(ICAL_INC) -Isrc
 
@@ -58,6 +58,14 @@ $(HOST_OUT): $(SRCS) $(GEN) $(wildcard src/*.h)
 	@mkdir -p $(dir $@)
 	g++ $(COMMON_FLAGS) $(SRCS) $(GEN) -o $@ $(HOST_LDFLAGS) $(HOST_LIBS)
 
+build/host/tasksynctest: tests/tasksynctest.cpp src/taskstore.cpp src/taskstore.h build/gen/moc_taskstore.cpp
+	@mkdir -p $(dir $@)
+	g++ $(COMMON_FLAGS) tests/tasksynctest.cpp src/taskstore.cpp build/gen/moc_taskstore.cpp -o $@ $(HOST_LDFLAGS) -lQt6Network -lQt6Core -lical
+
+# Needs a CalDAV server, see tests/run-tasksync.sh
+tasksync: build/host/tasksynctest
+	./tests/run-tasksync.sh
+
 build/host/icstest: tests/icstest.cpp src/icsparser.cpp src/icsparser.h
 	@mkdir -p $(dir $@)
 	g++ $(COMMON_FLAGS) tests/icstest.cpp src/icsparser.cpp -o $@ $(HOST_LDFLAGS) -lQt6Core -lical
@@ -68,4 +76,4 @@ test: build/host/icstest
 clean:
 	rm -rf build
 
-.PHONY: all host test clean
+.PHONY: all host test tasksync clean

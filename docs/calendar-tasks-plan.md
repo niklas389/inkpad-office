@@ -154,8 +154,8 @@ Original questions (revision 1):
 |---|---|---|
 | 0. Verification | Qt 6.10.3 armhf cross toolchain from the dump; "hello world" QML `.app` running on the InkPad One with pen and touch | none |
 | 0b. Gateway read | `go-proton-api` login and decrypted event list on the user's server | none |
-| 1. Read-only calendar | Proton ICS shown in day/week/month views, offline cache | Phase 0 |
-| 2. Tasks | Local tasks; CalDAV VTODO sync if a server exists | Questions 2, 3 |
+| 1. Read-only calendar | Proton ICS shown in day/week/month views, offline cache. **Done; works on the device (2026-12-05).** | Phase 0 |
+| 2. Tasks | CalDAV VTODO lists, offline queue, tasks in day and month views, German labels. **Built and tested against a local Radicale and under emulation (2026-12-06); not yet tested on the device or against the real server.** | Server address |
 | 3. Device-created events | Second calendar via CalDAV, subscribed in Proton | Question 1, 2 |
 | 4. Planner features | Drag tasks onto days, daily planning page, optional pen notes per day | Phases 1 to 3 |
 

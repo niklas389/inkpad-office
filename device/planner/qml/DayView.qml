@@ -8,23 +8,48 @@ Item {
         calendar.revision;
         return calendar.eventsBetween(day, root.addDays(day, 1));
     }
-    readonly property int perPage: Math.max(1, Math.floor(height / 150))
+    // Tasks due this day (today: also overdue ones), shown above the events.
+    readonly property bool isToday: root.sameDay(day, new Date())
+    readonly property var dueTasks: { tasks.revision; return tasks.tasksDue(day, isToday); }
+    readonly property int taskRows: Math.min(dueTasks.length, 4)
+    readonly property real eventsTop: taskBlock.height
+    readonly property int perPage: Math.max(1, Math.floor((height - eventsTop) / 150))
     property int page: 0
     onDayChanged: page = 0
     readonly property int pages: Math.max(1, Math.ceil(events.length / perPage))
 
+    Column {
+        id: taskBlock
+        width: parent.width
+        visible: tasks.configured
+        Item {
+            width: parent.width; height: tasks.configured ? 104 : 0
+            Text { anchors.verticalCenter: parent.verticalCenter; font.pixelSize: root.fontBody; font.bold: true
+                   text: root.t("Tasks") + (dayView.dueTasks.length > dayView.taskRows
+                         ? "  (" + root.t("+%1 more").arg(dayView.dueTasks.length - dayView.taskRows) + ")" : "") }
+            Btn { anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                  text: "+ " + root.t("New task"); onClicked: root.newTask("", dayView.day) }
+        }
+        Repeater {
+            model: dayView.dueTasks.slice(0, dayView.taskRows)
+            TaskRow { task: modelData; showDue: !root.sameDay(modelData.due, dayView.day) }
+        }
+        Rectangle { width: parent.width; height: tasks.configured ? 6 : 0; color: "black" }
+    }
+
     Text {
         visible: dayView.events.length === 0
-        anchors.centerIn: parent
+        anchors { horizontalCenter: parent.horizontalCenter; top: taskBlock.bottom; topMargin: 80 }
         font.pixelSize: root.fontBody
         color: "#555555"
-        text: calendar.configured ? qsTr("No events") : calendar.status
+        text: calendar.configured ? root.t("No events") : calendar.status
         width: parent.width - 80
         wrapMode: Text.Wrap
         horizontalAlignment: Text.AlignHCenter
     }
 
     Column {
+        y: dayView.eventsTop
         width: parent.width
         Repeater {
             model: dayView.events.slice(dayView.page * dayView.perPage, (dayView.page + 1) * dayView.perPage)
@@ -37,12 +62,12 @@ Item {
                     font.pixelSize: root.fontBody
                     font.bold: modelData.allDay
                     text: {
-                        if (modelData.allDay) return qsTr("All day");
+                        if (modelData.allDay) return root.t("All day");
                         // Show the date for events that start or end on another day.
                         const s = root.sameDay(modelData.start, dayView.day) ? root.timeText(modelData.start)
-                                : modelData.start.toLocaleDateString(root.loc, "d MMM");
+                                : modelData.start.toLocaleDateString(root.loc, root.df("d MMM"));
                         const e = root.sameDay(modelData.end, dayView.day) || +modelData.end === +root.addDays(dayView.day, 1)
-                                ? root.timeText(modelData.end) : modelData.end.toLocaleDateString(root.loc, "d MMM");
+                                ? root.timeText(modelData.end) : modelData.end.toLocaleDateString(root.loc, root.df("d MMM"));
                         return s + "\n" + e;
                     }
                 }

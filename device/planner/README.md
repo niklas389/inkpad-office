@@ -1,31 +1,45 @@
 # InkPad planner (device app)
 
-Phase 1: read-only calendar from the Proton Calendar share link, with day, week and
-month views for the E-Ink screen. Tasks (CalDAV) follow in a later phase.
+Calendar and tasks for the E-Ink screen.
+
+- Calendar (phase 1): read-only, from the Proton Calendar share link; day, week and month views.
+- Tasks (phase 2): real VTODO tasks on your own CalDAV server, readable and editable from
+  any CalDAV client (phone, Thunderbird, DAVx5 + Tasks.org). Works offline: changes made
+  without a connection are queued and sent at the next sync.
 
 ## Install
 
 1. Copy `inkpad-planner.app` to `applications/` on the device storage.
-2. Create `applications/inkpad-planner/config.ini` from `config.ini.example` and set `ics_url`.
+2. Create `applications/inkpad-planner/config.ini` from `config.ini.example`; set `ics_url`
+   and the `[caldav]` section.
 3. Start "inkpad-planner" from the app list. The first start downloads the calendar;
    later starts show the saved copy at once and update in the background.
 
 Files on the device (`applications/inkpad-planner/`): `config.ini`, `cache/proton.ics`
-(the last downloaded calendar), `planner.log`. The log never contains the link.
+(the last downloaded calendar), `cache/tasks.json` (tasks plus changes not yet sent),
+`planner.log`. The log never contains the link or the password.
 
 ## Use
 
 - Day / Week / Month switch the view; ◀ ▶ move by one period; Today jumps back.
 - Month: tap a day to open it. Week: tap a day header to open the day.
-- Tap an event for details. ⟳ updates now. ✕ closes the app.
+- Tap an event for details. ⟳ updates calendar and tasks now. ✕ closes the app.
+- Tasks: one button per list. Tap the box to complete a task; tap the text to edit,
+  set a due date or delete it. "Show done" lists completed tasks too.
+- The day view lists the tasks due that day (today: overdue ones as well); the month
+  view shows the number of open tasks per day (☐ 2).
+- The status bar shows "↑" on tasks and a count of changes not yet sent.
+- If a task was changed both here and elsewhere, the server version wins and the status
+  bar names the task.
 
 ## Build and test
 
 ```sh
 make test   # parser tests on the host (recurrences, EXDATE, overrides, time zones, all-day)
+make tasksync  # task sync tests against a throw-away Radicale (pip install radicale bcrypt)
 make host   # host build for UI work; screenshots:
 PLANNER_DATA_DIR=/tmp/pdata PLANNER_VIEW=week PLANNER_DATE=2026-12-02 \
-  PLANNER_SCREENSHOT=/tmp/week.png QT_QPA_PLATFORM=offscreen ./build/host/inkpad-planner
+  PLANNER_SCREENSHOT=/tmp/week.png  # PLANNER_VIEW: day|week|month|tasks|newtask QT_QPA_PLATFORM=offscreen ./build/host/inkpad-planner
 make QT_HOST=... DEVICE_ROOT=...   # device binary, build/device/inkpad-planner.app
 ```
 

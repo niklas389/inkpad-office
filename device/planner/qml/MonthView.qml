@@ -15,6 +15,7 @@ Item {
         calendar.revision;
         return calendar.eventsBetween(gridStart, root.addDays(gridStart, 42));
     }
+    readonly property var taskCounts: { tasks.revision; return tasks.countsPerDay(gridStart, 42); }
     function eventsOn(day) {
         const next = root.addDays(day, 1);
         return events.filter(e => e.start < next && (e.end > day || (+e.end === +e.start && e.start >= day)));
@@ -56,6 +57,13 @@ Item {
                         color: cell.isToday ? "white" : (cell.inMonth ? "black" : "#999999")
                     }
                 }
+                Text {
+                    // Open tasks due that day.
+                    anchors { right: parent.right; rightMargin: 10; top: parent.top; topMargin: 12 }
+                    visible: month.taskCounts[index] > 0
+                    font.pixelSize: 26; font.bold: true
+                    text: "☐ " + month.taskCounts[index]
+                }
                 Column {
                     x: 8; y: 62; width: parent.width - 16
                     Repeater {
@@ -72,7 +80,7 @@ Item {
                     Text {
                         visible: cell.dayEvents.length > month.maxLines
                         font.pixelSize: 24
-                        text: qsTr("+%1 more").arg(cell.dayEvents.length - month.maxLines)
+                        text: root.t("+%1 more").arg(cell.dayEvents.length - month.maxLines)
                     }
                 }
                 TapHandler { onTapped: root.openDay(cell.day) }

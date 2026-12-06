@@ -4,6 +4,7 @@
 // each step is needed on firmware 6.11.
 
 #include "calendarstore.h"
+#include "taskstore.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -72,10 +73,12 @@ int main(int argc, char *argv[])
     qInfo() << "---- planner start, platform" << QGuiApplication::platformName();
 
     CalendarStore calendar(dataDir);
+    TaskStore tasks(dataDir);
 
     QQmlApplicationEngine engine;
     engine.addImportPath(QStringLiteral("/ebrmain/qml"));
     engine.rootContext()->setContextProperty(QStringLiteral("calendar"), &calendar);
+    engine.rootContext()->setContextProperty(QStringLiteral("tasks"), &tasks);
     // Window size: the device screen; a fixed device-sized window on the offscreen
     // platform so development screenshots match the InkPad.
     const bool offscreen = QGuiApplication::platformName() == QLatin1String("offscreen");
@@ -109,12 +112,14 @@ int main(int argc, char *argv[])
     // Development aid: render one frame to a PNG and quit (used with the offscreen platform).
     if (qEnvironmentVariableIsSet("PLANNER_SCREENSHOT")) {
         auto *win = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
-        QTimer::singleShot(1500, &app, [win] {
+        QTimer::singleShot(0, &tasks, &TaskStore::sync);
+        QTimer::singleShot(3000, &app, [win] {
             win->grabWindow().save(qEnvironmentVariable("PLANNER_SCREENSHOT"));
             QCoreApplication::quit();
         });
     } else {
         QTimer::singleShot(0, &calendar, &CalendarStore::refresh);
+        QTimer::singleShot(0, &tasks, &TaskStore::sync);
     }
 
     const int rc = app.exec();

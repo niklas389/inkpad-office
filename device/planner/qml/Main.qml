@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Window
+import "Strings.js" as Strings
 
 // Root window. Sized explicitly (not FullScreen): see docs/phase0.md.
 // E-Ink rules for all views: black on white, no animations, no flicking, large targets.
@@ -17,11 +18,24 @@ Window {
     readonly property int fontSmall: 28
     readonly property int fontTitle: 44
 
-    property string view: startView          // "day", "week" or "month"
+    property string view: startView          // "day", "week", "month" or "tasks"
     property date anchor: startDate          // a date inside the shown period
     property var selected: null              // event shown in the detail overlay
+    property var editing: null               // task being edited ({} with listId for a new task)
+    property string taskList: ""             // selected task list in the tasks view
+
+    function t(s) { return Strings.tr(uiLocale, s); }
+    function refreshAll() { calendar.refresh(); tasks.sync(); }
+    // PLANNER_VIEW=newtask opens the task editor (used for screenshots).
+    Component.onCompleted: if (view === "newtask") { view = "tasks"; newTask("", root.dayStart(anchor)); }
+    function newTask(listId, due) {
+        editing = { id: "", listId: listId || taskList || (tasks.lists.length ? tasks.lists[0].id : ""),
+                    title: "", notes: "", hasDue: !!due, due: due || null };
+    }
 
     // ---- date helpers (local time) ----
+    // German dates put a period after the day number ("7. Dez.").
+    function df(f) { return uiLocale.startsWith("de") ? f.replace(/\bd /, "d. ") : f; }
     function dayStart(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
     function addDays(d, n) { return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n); }
     function sameDay(a, b) {
@@ -43,7 +57,7 @@ Window {
     }
     function timeText(d) { return d.toLocaleTimeString(loc, "HH:mm"); }
     function rangeText(e) {
-        if (e.allDay) return qsTr("All day");
+        if (e.allDay) return root.t("All day");
         return timeText(e.start) + " – " + timeText(e.end);
     }
 
@@ -55,12 +69,14 @@ Window {
     function openDay(d) { anchor = d; view = "day"; }
 
     readonly property string periodTitle: {
+        if (view === "tasks")
+            return t("Tasks");
         if (view === "day")
             return anchor.toLocaleDateString(loc, Locale.LongFormat);
         if (view === "week") {
             const s = weekStart(anchor), e = addDays(s, 6);
-            return qsTr("Week %1").arg(isoWeek(addDays(s, 3))) + " · "
-                + s.toLocaleDateString(loc, "d MMM") + " – " + e.toLocaleDateString(loc, "d MMM yyyy");
+            return root.t("Week %1").arg(isoWeek(addDays(s, 3))) + " · "
+                + s.toLocaleDateString(loc, root.df("d MMM")) + " – " + e.toLocaleDateString(loc, root.df("d MMM yyyy"));
         }
         return anchor.toLocaleDateString(loc, "MMMM yyyy");
     }
@@ -76,17 +92,18 @@ Window {
             width: parent.width; height: 92
             Row {
                 spacing: 12
-                Btn { text: qsTr("Day"); checked: root.view === "day"; onClicked: root.view = "day" }
-                Btn { text: qsTr("Week"); checked: root.view === "week"; onClicked: root.view = "week" }
-                Btn { text: qsTr("Month"); checked: root.view === "month"; onClicked: root.view = "month" }
+                Btn { text: root.t("Day"); checked: root.view === "day"; onClicked: root.view = "day" }
+                Btn { text: root.t("Week"); checked: root.view === "week"; onClicked: root.view = "week" }
+                Btn { text: root.t("Month"); checked: root.view === "month"; onClicked: root.view = "month" }
+                Btn { text: root.t("Tasks"); checked: root.view === "tasks"; onClicked: root.view = "tasks" }
             }
             Row {
                 anchors.right: parent.right
                 spacing: 12
-                Btn { text: "◀"; minWidth: 92; onClicked: root.step(-1) }
-                Btn { text: qsTr("Today"); onClicked: root.anchor = new Date() }
-                Btn { text: "▶"; minWidth: 92; onClicked: root.step(1) }
-                Btn { text: "⟳"; minWidth: 92; onClicked: calendar.refresh() }
+                Btn { text: "◀"; minWidth: 92; visible: root.view !== "tasks"; onClicked: root.step(-1) }
+                Btn { text: root.t("Today"); visible: root.view !== "tasks"; onClicked: root.anchor = new Date() }
+                Btn { text: "▶"; minWidth: 92; visible: root.view !== "tasks"; onClicked: root.step(1) }
+                Btn { text: "⟳"; minWidth: 92; onClicked: root.refreshAll() }
                 Btn { text: "✕"; minWidth: 92; onClicked: Qt.quit() }
             }
         }
@@ -105,7 +122,8 @@ Window {
         anchors { top: header.bottom; topMargin: 16; left: parent.left; right: parent.right;
                   bottom: statusBar.top; leftMargin: pad; rightMargin: pad }
         source: root.view === "day" ? "DayView.qml"
-              : root.view === "week" ? "WeekView.qml" : "MonthView.qml"
+              : root.view === "week" ? "WeekView.qml"
+              : root.view === "tasks" ? "TasksView.qml" : "MonthView.qml"
     }
 
     // ---- status ----
@@ -116,14 +134,24 @@ Window {
         color: "white"
         Rectangle { width: parent.width; height: 2; color: "black" }
         Text {
-            anchors { left: parent.left; leftMargin: pad; verticalCenter: parent.verticalCenter }
+            anchors { left: parent.left; leftMargin: pad; right: tasksStatus.left; rightMargin: pad
+                      verticalCenter: parent.verticalCenter }
+            elide: Text.ElideRight
             font.pixelSize: root.fontSmall
             text: {
-                let s = calendar.status;
+                let s = root.t(calendar.status);
                 if (calendar.lastSync && !isNaN(calendar.lastSync.getTime()))
-                    s += " · " + qsTr("synced %1").arg(calendar.lastSync.toLocaleString(root.loc, "d MMM HH:mm"));
+                    s += " · " + root.t("synced %1").arg(calendar.lastSync.toLocaleString(root.loc, root.df("d MMM HH:mm")));
                 return s;
             }
+        }
+        Text {
+            id: tasksStatus
+            anchors { right: parent.right; rightMargin: pad; verticalCenter: parent.verticalCenter }
+            width: Math.min(implicitWidth, parent.width / 2)
+            elide: Text.ElideRight
+            font.pixelSize: root.fontSmall
+            text: root.t(tasks.status) + (tasks.pending ? " · " + root.t("%1 not sent").arg(tasks.pending) : "")
         }
     }
 
@@ -144,15 +172,23 @@ Window {
                 Text { width: parent.width; wrapMode: Text.Wrap; font.pixelSize: root.fontTitle; font.bold: true
                        text: root.selected ? root.selected.title : "" }
                 Text { width: parent.width; wrapMode: Text.Wrap; font.pixelSize: root.fontBody
-                       text: root.selected ? root.selected.start.toLocaleDateString(root.loc, "dddd, d MMMM yyyy")
+                       text: root.selected ? root.selected.start.toLocaleDateString(root.loc, root.df("dddd, d MMMM yyyy"))
                                              + "\n" + root.rangeText(root.selected) : "" }
                 Text { width: parent.width; wrapMode: Text.Wrap; font.pixelSize: root.fontBody
                        visible: text.length > 0; text: root.selected ? root.selected.location : "" }
                 Text { width: parent.width; wrapMode: Text.Wrap; font.pixelSize: root.fontSmall
                        visible: text.length > 0; maximumLineCount: 18; elide: Text.ElideRight
                        text: root.selected ? root.selected.description : "" }
-                Btn { text: qsTr("Close"); onClicked: root.selected = null }
+                Btn { text: root.t("Close"); onClicked: root.selected = null }
             }
         }
+    }
+
+    // ---- task editor ----
+    TaskEditor {
+        anchors.fill: parent
+        visible: root.editing !== null
+        task: root.editing
+        onClosed: root.editing = null
     }
 }

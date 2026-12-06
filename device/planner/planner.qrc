@@ -5,5 +5,9 @@
         <file alias="DayView.qml">qml/DayView.qml</file>
         <file alias="WeekView.qml">qml/WeekView.qml</file>
         <file alias="MonthView.qml">qml/MonthView.qml</file>
+        <file alias="TasksView.qml">qml/TasksView.qml</file>
+        <file alias="TaskRow.qml">qml/TaskRow.qml</file>
+        <file alias="TaskEditor.qml">qml/TaskEditor.qml</file>
+        <file alias="Strings.js">qml/Strings.js</file>
     </qresource>
 </RCC>

@@ -10,6 +10,16 @@ ics_url=
 ; to publish changes to the link.
 refresh_minutes=30
 
+[caldav]
+; Your CalDAV server (server/caldav in this repository). url is your home folder on the
+; server, ending in /, e.g. https://dav.example.org/niklas/ . Every collection there that
+; holds tasks (VTODO) shows up as a list. The password is stored here in plain text.
+url=
+username=
+password=
+; Minutes between automatic syncs (minimum 5). Changes are also sent right after you make them.
+refresh_minutes=15
+
 [ui]
 ; Language for dates and weekdays, e.g. de_DE or en_GB.
 locale=de_DE
