@@ -73,3 +73,19 @@ qemu-arm -L <dir> -E QT_QPA_PLATFORM=offscreen -E QT_QUICK_BACKEND=software \
 Follow `server/caldav/README.md`. The configuration was tested locally with Radicale 3.9.3: requests without login are refused (401), a task list can be created and a VTODO stored and listed.
 
 Report back: the public HTTPS URL of the server (no password), and whether the `Tasks` list and the `InkPad` calendar exist.
+
+## Results on the device (2026-12-06, firmware 6.11.1437)
+
+Build 6 runs and draws. Five fixes were needed, all now in `device/probe`:
+
+| Build | Symptom on the device | Cause | Fix |
+|---|---|---|---|
+| 1 | `pocketbook2` plugin "found but could not be loaded" | `libinkview.so` requires an executable stack; glibc 2.41 refuses to `dlopen()` it later | Link `libinkview.so` into the executable |
+| 2-4 | Silent abort after `OpenTheme` | Qt fatal error; the plugin replaces Qt's message handler and discards the message | Re-install own handler after `QGuiApplication`, chain to the plugin's |
+| 4 | (cause of the abort) | Apps run with different real and effective user IDs (log shows uid 101); Qt refuses setuid unless allowed. Built-in apps also select the software scene graph and the threaded render loop | `setSetuidAllowed(true)`, `setGraphicsApi(Software)`, `QSG_RENDER_LOOP=threaded`, as in `calendar.app` |
+| 5 | Runs, screen blank, "QPainter::begin: Paint device returned engine == 0" | `visibility: Window.FullScreen` without a size gives no drawable surface | `width: Screen.width; height: Screen.height`, as in `calendar.app`'s root `Window` |
+| 6 | Works | | |
+
+Measured: window 1404x1872, 227 dpi, frames rendered on demand. Input arrives only as `TouchBegin/TouchEnd` from one device, `touch_screen` (type TouchScreen, pointer Finger, pressure 1 or 0); no tablet events. If the pen was used in the test, Qt cannot tell pen from finger through this plugin (to be confirmed).
+
+The startup recipe for every future app on this device is the one in `device/probe/main.cpp` and the root `Window` in `Main.qml`.
