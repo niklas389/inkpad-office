@@ -281,16 +281,35 @@ void PageCanvas::touchEvent(QTouchEvent *e) {
     e->accept();
     if (e->points().isEmpty()) return;
     const QEventPoint &pt = e->points().first();
-    PenInfo pen = inkbridge::pen();
-    if (pen.valid && pen.devtype == 2 && !m_penSeen) {
-        m_penSeen = true;
-        emit penSeenChanged();
+    const bool ending = e->type() == QEvent::TouchEnd || e->type() == QEvent::TouchCancel;
+    // InkView's touch container is often empty at touch-down and after lift-off
+    // (it then logs "NO TOUCH INFO"). Keep the last valid sample of this touch
+    // and do not query at lift-off at all.
+    if (e->type() == QEvent::TouchBegin) {
+        m_touchPen = PenInfo();
+        m_typeKnown = false;
+        m_ignoreTouch = false;
+        if (m_backend) qInfo() << "touch begin" << m_backend->mode() << pt.position();
     }
-    float pressure = pen.valid && pen.devtype == 2 ? std::max(0.05f, pen.pressure) : 0.7f;
+    if (!ending) {
+        PenInfo pen = inkbridge::pen();
+        if (pen.valid) m_touchPen = pen;
+    }
+    if (m_touchPen.valid && !m_typeKnown) {
+        m_typeKnown = true;
+        if (m_touchPen.devtype == 2 && !m_penSeen) {
+            m_penSeen = true;
+            emit penSeenChanged();
+        }
+        // palm rejection: once a pen has been seen, finger touches do not draw
+        if (m_penSeen && m_touchPen.devtype == 1) {
+            if (e->type() != QEvent::TouchBegin) cancelStroke();
+            m_ignoreTouch = true;
+        }
+    }
+    float pressure = m_touchPen.valid && m_touchPen.devtype == 2 ? std::max(0.05f, m_touchPen.pressure) : 0.7f;
     switch (e->type()) {
     case QEvent::TouchBegin:
-        // palm rejection: once a pen has been seen, finger touches do not draw
-        m_ignoreTouch = m_penSeen && pen.valid && pen.devtype == 1;
         if (!m_ignoreTouch) begin(pt.position(), pressure);
         break;
     case QEvent::TouchUpdate:
@@ -307,6 +326,16 @@ void PageCanvas::touchEvent(QTouchEvent *e) {
     default:
         break;
     }
+}
+
+void PageCanvas::cancelStroke() {
+    if (m_phase == Phase::Idle) return;
+    qInfo() << "touch rejected as palm after start";
+    m_stroke.reset();
+    m_path.clear();
+    m_phase = Phase::Idle;
+    update();  // repaint over any live ink already on screen
+    if (m_pendingSave || !m_pendingRect.empty()) m_settle.start();
 }
 
 void PageCanvas::mousePressEvent(QMouseEvent *e) { begin(e->position(), 0.7f); }

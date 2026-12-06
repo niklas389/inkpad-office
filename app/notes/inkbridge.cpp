@@ -2,12 +2,15 @@
 
 #include <QGuiApplication>
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 
 extern "C" {
 void FillArea(int x, int y, int w, int h, int color);
 void DynamicUpdateBW(int x, int y, int w, int h);
 void *GetLastTouchSection(unsigned int index);
+int ScreenWidth(void);
+int ScreenHeight(void);
 }
 
 namespace inkbridge {
@@ -33,6 +36,12 @@ PenInfo pen() {
     return p;
 }
 
+static void fill(int x, int y, int w, int h, int color) {
+    static const int sw = ScreenWidth(), sh = ScreenHeight();
+    int x0 = std::max(0, x), y0 = std::max(0, y), x1 = std::min(sw, x + w), y1 = std::min(sh, y + h);
+    if (x1 > x0 && y1 > y0) FillArea(x0, y0, x1 - x0, y1 - y0, color);
+}
+
 static void grow(int x, int y, int w, int h) {
     g_x0 = std::min(g_x0, x); g_y0 = std::min(g_y0, y);
     g_x1 = std::max(g_x1, x + w); g_y1 = std::max(g_y1, y + h);
@@ -40,30 +49,49 @@ static void grow(int x, int y, int w, int h) {
 
 void draw_segment(int x0, int y0, int x1, int y1, int width) {
     if (!available()) return;
-    width = std::max(1, width);
-    int n = std::max(std::abs(x1 - x0), std::abs(y1 - y0));
-    int step = width > 2 ? width / 2 : 1;
-    for (int i = 0; i <= n; i += step) {
-        int x = n ? x0 + (x1 - x0) * i / n : x0;
-        int y = n ? y0 + (y1 - y0) * i / n : y0;
-        FillArea(x - width / 2, y - width / 2, width, width, 0x000000);
+    // Round-capped segment, filled row by row: one FillArea per pixel row
+    // instead of square stamps, so live ink has round ends and even edges.
+    const float r = std::max(0.75f, width * 0.5f), r2 = r * r;
+    const float dx = float(x1 - x0), dy = float(y1 - y0), len2 = dx * dx + dy * dy;
+    const int pad = (int)std::ceil(r);
+    const int bx0 = std::min(x0, x1) - pad, bx1 = std::max(x0, x1) + pad;
+    const int by0 = std::min(y0, y1) - pad, by1 = std::max(y0, y1) + pad;
+    for (int y = by0; y <= by1; y++) {
+        int run = -1;
+        for (int x = bx0; x <= bx1 + 1; x++) {
+            bool in = false;
+            if (x <= bx1) {
+                float px = float(x - x0), py = float(y - y0);
+                float t = len2 > 0 ? std::clamp((px * dx + py * dy) / len2, 0.0f, 1.0f) : 0.0f;
+                float ex = px - t * dx, ey = py - t * dy;
+                in = ex * ex + ey * ey <= r2;
+            }
+            if (in && run < 0) run = x;
+            if (!in && run >= 0) {
+                fill(run, y, x - run, 1, 0x000000);
+                run = -1;
+            }
+        }
     }
-    FillArea(x1 - width / 2, y1 - width / 2, width, width, 0x000000);
-    grow(std::min(x0, x1) - width, std::min(y0, y1) - width, std::abs(x1 - x0) + 2 * width + 1,
-         std::abs(y1 - y0) + 2 * width + 1);
+    grow(bx0, by0, bx1 - bx0 + 1, by1 - by0 + 1);
 }
 
 void draw_white_box(int x, int y, int w, int h) {
     if (!available()) return;
-    FillArea(x, y, w, h, 0xffffff);
+    fill(x, y, w, h, 0xffffff);
     grow(x, y, w, h);
 }
 
 void flush() {
     if (!available() || g_x1 < g_x0) return;
-    DynamicUpdateBW(std::max(0, g_x0), std::max(0, g_y0), g_x1 - std::max(0, g_x0), g_y1 - std::max(0, g_y0));
+    static const int sw = ScreenWidth(), sh = ScreenHeight();
+    // clip to the panel: InkView does not check update rectangles
+    int x0 = std::max(0, g_x0), y0 = std::max(0, g_y0);
+    int x1 = std::min(sw, g_x1), y1 = std::min(sh, g_y1);
     g_x0 = g_y0 = 1 << 30;
     g_x1 = g_y1 = -1;
+    if (x1 <= x0 || y1 <= y0) return;
+    DynamicUpdateBW(x0, y0, x1 - x0, y1 - y0);
 }
 
 }  // namespace inkbridge

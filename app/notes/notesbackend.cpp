@@ -157,6 +157,7 @@ void NotesBackend::setTool(const QString &t) {
     emit toolChanged();
 }
 void NotesBackend::setMode(const QString &m) {
+    qInfo() << "mode" << m;
     m_mode = m;
     if (m != QLatin1String("lasso")) clearSelection();
     emit toolChanged();

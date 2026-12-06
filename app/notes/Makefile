@@ -24,7 +24,7 @@ DEFS     = -DQT_NO_DEBUG -DQT_CORE_LIB -DQT_GUI_LIB -DQT_QML_LIB -DQT_QUICK_LIB
 CXXFLAGS = -std=c++17 -O2 -fPIC -march=armv7-a -mfpu=neon -mfloat-abi=hard -Wall -Wextra \
            $(DEFS) -I$(QINC) -I$(QINC)/QtCore -I$(QINC)/QtGui -I$(QINC)/QtQml -I$(QINC)/QtQuick \
            -I$(CORE)/include -I. -Ibuild
-LDFLAGS  = -pie -L$(DLIB) -Wl,-rpath-link,$(DLIB) -Wl,--allow-shlib-undefined \
+LDFLAGS  = -pie -rdynamic -L$(DLIB) -Wl,-rpath-link,$(DLIB) -Wl,--allow-shlib-undefined \
            -Wl,--as-needed -Wl,--hash-style=gnu
 LIBS     = -lQt6Quick -lQt6Qml -lQt6Gui -lQt6Core -Wl,--no-as-needed -linkview -Wl,--as-needed
 

@@ -10,6 +10,7 @@
 
 #include "inkcore/model.h"
 
+#include "inkbridge.h"
 #include "notesbackend.h"
 
 class PageCanvas : public QQuickPaintedItem {
@@ -51,6 +52,7 @@ private:
     void begin(QPointF itemPos, float pressure);
     void move(QPointF itemPos, float pressure);
     void end();
+    void cancelStroke();
     void liveSegment(float ax, float ay, float bx, float by, float widthPage);
 
     NotesBackend *m_backend = nullptr;
@@ -58,7 +60,9 @@ private:
     float m_scale = 1, m_ox = 0, m_oy = 0;
     bool m_penSeen = false;
     bool m_fastInk = true;
-    bool m_ignoreTouch = false;  // current touch is a palm/finger while pen is in use
+    bool m_ignoreTouch = false;
+    bool m_typeKnown = false;    // pen/finger decided for the current touch
+    PenInfo m_touchPen;          // last valid InkView sample of the current touch  // current touch is a palm/finger while pen is in use
     Phase m_phase = Phase::Idle;
     std::shared_ptr<inkcore::Stroke> m_stroke;
     std::vector<inkcore::PointF> m_path;  // eraser path or lasso polygon (page units)

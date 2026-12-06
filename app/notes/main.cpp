@@ -14,7 +14,9 @@
 #include <QMouseEvent>
 #include <QQuickItem>
 #include <csignal>
-#include <execinfo.h>
+#include <cstring>
+#include <dlfcn.h>
+#include <ucontext.h>
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -38,15 +40,69 @@ static void logHandler(QtMsgType type, const QMessageLogContext &ctx, const QStr
     (void)r;
 }
 
-static void crashHandler(int sig) {
-    char buf[64];
-    int n = snprintf(buf, sizeof buf, "\n!!!! fatal signal %d, backtrace:\n", sig);
-    ssize_t r = write(STDERR_FILENO, buf, n);
-    (void)r;
-    void *frames[64];
-    backtrace_symbols_fd(frames, backtrace(frames, 64), STDERR_FILENO);
+// Crash report without malloc or locks (the v2 handler could hang in
+// backtrace()): signal, fault address, PC/LR/SP from the CPU context, each
+// mapped to "module+offset" with dladdr, plus words from the stack that point
+// into code, which approximate the call chain on 32-bit ARM.
+static void putStr(const char *s) { ssize_t r = write(STDERR_FILENO, s, strlen(s)); (void)r; }
+static void putHex(unsigned long v) {
+    char b[2 + 2 * sizeof v + 1];
+    int i = sizeof b - 1;
+    b[i] = 0;
+    do { b[--i] = "0123456789abcdef"[v & 15]; v >>= 4; } while (v && i > 2);
+    b[--i] = 'x'; b[--i] = '0';
+    putStr(b + i);
+}
+static bool putAddr(const char *label, unsigned long a) {
+    Dl_info di;
+    bool known = a && dladdr(reinterpret_cast<void *>(a), &di) && di.dli_fname;
+    if (label) { putStr(label); putHex(a); }
+    if (known) {
+        if (!label) { putStr("  "); putHex(a); }
+        putStr(" ");
+        const char *base = strrchr(di.dli_fname, '/');
+        putStr(base ? base + 1 : di.dli_fname);
+        putStr("+");
+        putHex(a - reinterpret_cast<unsigned long>(di.dli_fbase));
+        if (di.dli_sname) { putStr(" "); putStr(di.dli_sname); }
+    }
+    if (label || known) putStr("\n");
+    return known;
+}
+
+static void crashHandler(int sig, siginfo_t *si, void *uctx) {
+    alarm(3);  // never hang: SIGALRM default action ends the process
+    putStr("\n!!!! fatal signal ");
+    putHex((unsigned long)sig);
+    putStr(" in thread ");
+    putHex((unsigned long)gettid());
+    putStr("\n");
+    putAddr("fault address ", (unsigned long)si->si_addr);
+#if defined(__arm__)
+    const mcontext_t &mc = static_cast<ucontext_t *>(uctx)->uc_mcontext;
+    putAddr("pc ", mc.arm_pc);
+    putAddr("lr ", mc.arm_lr);
+    putAddr("sp ", mc.arm_sp);
+    putStr("code pointers on the stack:\n");
+    const unsigned long *sp = reinterpret_cast<const unsigned long *>(mc.arm_sp);
+    int shown = 0;
+    for (int i = 0; i < 512 && shown < 24; i++)
+        if (putAddr(nullptr, sp[i] & ~1ul)) shown++;
+#else
+    (void)uctx;
+#endif
+    putStr("!!!! end of crash report\n");
     signal(sig, SIG_DFL);
     raise(sig);
+}
+
+static void installCrashHandler() {
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = crashHandler;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sigemptyset(&sa.sa_mask);
+    for (int sig : {SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGFPE}) sigaction(sig, &sa, nullptr);
 }
 
 int main(int argc, char *argv[]) {
@@ -66,14 +122,14 @@ int main(int argc, char *argv[]) {
         close(fd);
     }
     setvbuf(stdout, nullptr, _IOLBF, 0);
-    for (int sig : {SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGFPE}) signal(sig, crashHandler);
+    installCrashHandler();
     qInstallMessageHandler(logHandler);
     qInfo() << "---- InkPad Notes start, pid" << getpid() << "uid" << getuid();
 
     QGuiApplication app(argc, argv);
     g_platformHandler = qInstallMessageHandler(logHandler);
     // the platform plugin may install its own crash handlers; ours print a backtrace
-    for (int sig : {SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGFPE}) signal(sig, crashHandler);
+    installCrashHandler();
     qInfo() << "platform" << QGuiApplication::platformName() << "Qt" << qVersion();
 
     qmlRegisterType<PageCanvas>("InkNotes", 1, 0, "PageCanvas");

@@ -53,7 +53,12 @@ Item {
                     text: lib.confirmDelete === modelData.folder ? "Really delete?" : "Delete"
                     active: lib.confirmDelete === modelData.folder
                     onClicked: {
-                        if (lib.confirmDelete === modelData.folder) { notes.deleteNotebook(modelData.folder); lib.confirmDelete = "" }
+                        if (lib.confirmDelete === modelData.folder) {
+                            // reset first: deleting destroys this delegate
+                            const f = modelData.folder
+                            lib.confirmDelete = ""
+                            notes.deleteNotebook(f)
+                        }
                         else lib.confirmDelete = modelData.folder
                     }
                 }
