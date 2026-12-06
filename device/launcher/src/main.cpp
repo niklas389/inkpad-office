@@ -18,7 +18,9 @@
 #include <QScreen>
 #include <QTimer>
 
+#include <cerrno>
 #include <csignal>
+#include <cstring>
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -151,6 +153,55 @@ int main(int argc, char *argv[])
         }
     });
     taskPoll->start(1000);
+
+    // Diagnostic (M1.4): mirror monitor's own log (/tmp/monitor.tlog: task switches,
+    // "Task N initialized", cleanups) and its kernel log lines ("set_active_task_internal")
+    // into the launcher's folder, to see where the home gesture stops.
+    const QString tlogCopy = dataDir + QStringLiteral("/monitor.tlog");
+    if (QFileInfo(tlogCopy).size() > 1024 * 1024)
+        QFile::remove(tlogCopy);
+    const int kmsg = open("/dev/kmsg", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (kmsg < 0)
+        qInfo() << "kmsg: cannot open:" << strerror(errno);
+    else
+        lseek(kmsg, 0, SEEK_END);   // only records written from now on
+    auto *mirror = new QTimer(&app);
+    QObject::connect(mirror, &QTimer::timeout, [tlogCopy, kmsg] {
+        static qint64 offset = -1;
+        QFile src(QStringLiteral("/tmp/monitor.tlog"));
+        if (src.open(QIODevice::ReadOnly)) {
+            if (offset < 0 || offset > src.size()) {
+                // First run: copy the last 64 KB so boot and the launcher's start are included.
+                offset = qMax<qint64>(0, src.size() - 64 * 1024);
+            }
+            if (src.size() > offset && src.seek(offset)) {
+                const QByteArray chunk = src.readAll();
+                offset += chunk.size();
+                QFile dst(tlogCopy);
+                if (dst.open(QIODevice::Append))
+                    dst.write(chunk);
+            }
+        } else if (offset == -1) {
+            qInfo() << "monitor.tlog: cannot open:" << src.errorString();
+            offset = -2;
+        }
+        if (kmsg >= 0) {
+            char buf[1024];
+            for (;;) {
+                const ssize_t n = read(kmsg, buf, sizeof buf - 1);
+                if (n <= 0) {
+                    if (n < 0 && errno == EPIPE)
+                        continue;   // records overwritten; next read gets the following one
+                    break;
+                }
+                buf[n] = 0;
+                const QByteArray rec(buf, int(n));
+                if (rec.contains("set_active") || rec.contains("U[") || rec.contains("task"))
+                    qInfo().noquote() << "kmsg:" << rec.trimmed();
+            }
+        }
+    });
+    mirror->start(1000);
 #endif
 
     Launcher launcher(QStringLiteral("/mnt/ext1/system/config/inkpad-launcher.json"), root);
