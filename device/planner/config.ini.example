@@ -1,0 +1,18 @@
+; InkPad planner configuration.
+; Copy to /mnt/ext1/applications/inkpad-planner/config.ini on the device
+; (the folder "applications/inkpad-planner" on the device storage over USB).
+
+[proton]
+; Proton Calendar share link, "Full view" (web app: calendar settings, share with anyone).
+; Treat it like a password: anyone with this link can read the calendar.
+ics_url=
+; Minutes between automatic updates (minimum 5). Proton itself may take up to 8 hours
+; to publish changes to the link.
+refresh_minutes=30
+
+[ui]
+; Language for dates and weekdays, e.g. de_DE or en_GB.
+locale=de_DE
+; Hours shown in the week view; widened automatically if events fall outside.
+day_start_hour=7
+day_end_hour=22

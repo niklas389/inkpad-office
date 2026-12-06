@@ -1,0 +1,123 @@
+// InkPad planner: calendar (phase 1, read-only Proton feed).
+//
+// The start-up sequence follows PocketBook's own Qt apps; see docs/phase0.md for why
+// each step is needed on firmware 6.11.
+
+#include "calendarstore.h"
+
+#include <QDateTime>
+#include <QDir>
+#include <QFileInfo>
+#include <QSettings>
+#include <QGuiApplication>
+#include <QImage>
+#include <QMutex>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickWindow>
+#include <QScreen>
+#include <QTimer>
+
+#include <fcntl.h>
+#include <unistd.h>
+
+static QtMessageHandler g_platformHandler = nullptr;
+static QMutex g_logMutex;
+
+static void logHandler(QtMsgType type, const QMessageLogContext &ctx, const QString &msg)
+{
+    static thread_local bool inPlatform = false;
+    if (inPlatform)
+        return;
+    if (g_platformHandler) {
+        inPlatform = true;
+        g_platformHandler(type, ctx, msg);
+        inPlatform = false;
+    }
+    QMutexLocker lock(&g_logMutex);
+    const QByteArray line =
+        (QDateTime::currentDateTime().toString(Qt::ISODateWithMs) + ' ' + msg + '\n').toUtf8();
+    ssize_t r = write(STDERR_FILENO, line.constData(), line.size());
+    (void)r;
+}
+
+int main(int argc, char *argv[])
+{
+    const QString dataDir = qEnvironmentVariableIsSet("PLANNER_DATA_DIR")
+        ? qEnvironmentVariable("PLANNER_DATA_DIR")
+        : QStringLiteral("/mnt/ext1/applications/inkpad-planner");
+    QDir().mkpath(dataDir);
+
+    // Log to a file on the device storage; keep it small.
+    const QString logPath = dataDir + QStringLiteral("/planner.log");
+    const bool truncate = QFileInfo(logPath).size() > 512 * 1024;
+    const int fd = open(logPath.toLocal8Bit().constData(),
+                        O_WRONLY | O_CREAT | (truncate ? O_TRUNC : O_APPEND), 0644);
+    if (fd >= 0) {
+        dup2(fd, STDOUT_FILENO);
+        dup2(fd, STDERR_FILENO);
+        close(fd);
+    }
+    qInstallMessageHandler(logHandler);
+
+    if (!qEnvironmentVariableIsSet("QT_QPA_PLATFORM"))
+        qputenv("QT_QPA_PLATFORM", "pocketbook2");
+    qputenv("QSG_RENDER_LOOP", "threaded");
+    QCoreApplication::setSetuidAllowed(true);
+    QCoreApplication::addLibraryPath(QStringLiteral("/ebrmain/plugins"));
+    QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+
+    QGuiApplication app(argc, argv);
+    g_platformHandler = qInstallMessageHandler(logHandler);
+    qInfo() << "---- planner start, platform" << QGuiApplication::platformName();
+
+    CalendarStore calendar(dataDir);
+
+    QQmlApplicationEngine engine;
+    engine.addImportPath(QStringLiteral("/ebrmain/qml"));
+    engine.rootContext()->setContextProperty(QStringLiteral("calendar"), &calendar);
+    // Window size: the device screen; a fixed device-sized window on the offscreen
+    // platform so development screenshots match the InkPad.
+    const bool offscreen = QGuiApplication::platformName() == QLatin1String("offscreen");
+    const QSize screen = offscreen ? QSize(1404, 1872) : app.primaryScreen()->size();
+    engine.rootContext()->setContextProperty(QStringLiteral("windowWidth"), screen.width());
+    engine.rootContext()->setContextProperty(QStringLiteral("windowHeight"), screen.height());
+    QSettings cfg(dataDir + QStringLiteral("/config.ini"), QSettings::IniFormat);
+    engine.rootContext()->setContextProperty(
+        QStringLiteral("uiLocale"), cfg.value(QStringLiteral("ui/locale"), QStringLiteral("en_GB")).toString());
+    engine.rootContext()->setContextProperty(
+        QStringLiteral("dayStartHour"), cfg.value(QStringLiteral("ui/day_start_hour"), 7).toInt());
+    engine.rootContext()->setContextProperty(
+        QStringLiteral("dayEndHour"), cfg.value(QStringLiteral("ui/day_end_hour"), 22).toInt());
+    engine.rootContext()->setContextProperty(
+        QStringLiteral("startView"), qEnvironmentVariable("PLANNER_VIEW", QStringLiteral("week")));
+    engine.rootContext()->setContextProperty(
+        QStringLiteral("startDate"),
+        qEnvironmentVariableIsSet("PLANNER_DATE")
+            ? QDateTime(QDate::fromString(qEnvironmentVariable("PLANNER_DATE"), Qt::ISODate), QTime(12, 0))
+            : QDateTime::currentDateTime());
+    QObject::connect(&engine, &QQmlApplicationEngine::warnings, [](const QList<QQmlError> &w) {
+        for (const auto &e : w)
+            qWarning().noquote() << "qml:" << e.toString();
+    });
+    engine.load(QUrl(QStringLiteral("qrc:/planner/Main.qml")));
+    if (engine.rootObjects().isEmpty()) {
+        qCritical() << "QML failed to load";
+        return 1;
+    }
+
+    // Development aid: render one frame to a PNG and quit (used with the offscreen platform).
+    if (qEnvironmentVariableIsSet("PLANNER_SCREENSHOT")) {
+        auto *win = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QTimer::singleShot(1500, &app, [win] {
+            win->grabWindow().save(qEnvironmentVariable("PLANNER_SCREENSHOT"));
+            QCoreApplication::quit();
+        });
+    } else {
+        QTimer::singleShot(0, &calendar, &CalendarStore::refresh);
+    }
+
+    const int rc = app.exec();
+    qInfo() << "---- planner exit" << rc;
+    return rc;
+}

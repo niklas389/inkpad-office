@@ -1,0 +1,9 @@
+<RCC>
+    <qresource prefix="/planner">
+        <file alias="Main.qml">qml/Main.qml</file>
+        <file alias="Btn.qml">qml/Btn.qml</file>
+        <file alias="DayView.qml">qml/DayView.qml</file>
+        <file alias="WeekView.qml">qml/WeekView.qml</file>
+        <file alias="MonthView.qml">qml/MonthView.qml</file>
+    </qresource>
+</RCC>
