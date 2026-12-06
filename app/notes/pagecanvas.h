@@ -7,6 +7,7 @@
 #include <QQuickPaintedItem>
 #include <QTimer>
 #include <QMap>
+#include <QVector>
 #include <vector>
 
 #include "inkcore/model.h"
@@ -49,7 +50,7 @@ protected:
     void geometryChange(const QRectF &n, const QRectF &o) override;
 
 private:
-    enum class Phase { Idle, Drawing, Erasing, Lasso, Moving };
+    enum class Phase { Idle, Drawing, Erasing, Lasso, Moving, Scaling };
     void rerenderAll();
     void rerenderRegion(const inkcore::RectF &r, bool repaint = true);
     void settle();  // pen idle: show grey ink through Qt, save, update buttons
@@ -69,10 +70,19 @@ private:
     QRect screenRectOf(const inkcore::RectF &r) const;
     float eraseRadius() const;
     void moveCursor(QPointF pagePos, bool visible = true);
+    QRectF handleRect() const;          // lasso resize handle (item coordinates)
+    QVector<QPair<int, QRectF>> chipRects() const;  // link chips (item coordinates)
+    int chipAt(QPointF itemPos) const;
+    int m_chipTap = -1;                 // link chip under the current touch
+    QPointF m_chipPos;
+    QElapsedTimer m_chipClock;          // a palm resting on a chip is not a tap
+    inkcore::RectF m_scaleFrom;         // selection bounds when resizing started
     void liveSegment(float ax, float ay, float bx, float by, float widthPage);
 
     NotesBackend *m_backend = nullptr;
     QImage m_img;  // the view (item size, Grayscale8): page at m_scale, grey around it
+    QImage m_bg;      // PDF background of the view (item size), see m_bgKey
+    QString m_bgKey;
     float m_fit = 1, m_zoom = 1;  // m_scale = m_fit * m_zoom
     float m_scale = 1, m_ox = 0, m_oy = 0;  // item = page * m_scale + (m_ox, m_oy)
     bool m_penSeen = false;

@@ -7,6 +7,9 @@
     <file>qml/TemplatePicker.qml</file>
     <file>qml/NameDialog.qml</file>
     <file>qml/MoveDialog.qml</file>
+    <file>qml/PageOverview.qml</file>
+    <file>qml/LinkDialog.qml</file>
+    <file>qml/PdfDialog.qml</file>
     <file>icons/addpage.svg</file>
     <file>icons/back.svg</file>
     <file>icons/ballpoint.svg</file>

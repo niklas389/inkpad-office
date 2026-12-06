@@ -186,6 +186,23 @@ bool save_manifest(const Notebook &nb, const std::string &folder, std::string *e
             layers.push(lj);
         }
         pj.set("layers", layers);
+        if (!p.bg_file.empty() && p.bg_page >= 0) {
+            Json bg = Json::object();
+            bg.set("file", p.bg_file).set("page", (double)p.bg_page);
+            pj.set("background", bg);
+        }
+        if (!p.links.empty()) {
+            Json links = Json::array();
+            for (const Link &l : p.links) {
+                Json lj = Json::object();
+                lj.set("kind", l.kind).set("target", l.target).set("label", l.label);
+                Json r = Json::array();
+                r.push((double)l.rect.x0).push((double)l.rect.y0).push((double)l.rect.x1).push((double)l.rect.y1);
+                lj.set("rect", r);
+                links.push(lj);
+            }
+            pj.set("links", links);
+        }
         pages.push(pj);
     }
     m.set("pages", pages);
@@ -225,6 +242,17 @@ bool load_notebook(const std::string &folder, Notebook &out, std::string *err) {
         p.height = (float)pj["height"].as_number(1872);
         template_from_name(pj["template"].as_string("blank"), p.tmpl);
         p.tmpl_spacing = (float)pj["template_spacing"].as_number(60);
+        p.bg_file = pj["background"]["file"].as_string();
+        p.bg_page = p.bg_file.empty() ? -1 : (int)pj["background"]["page"].as_number(-1);
+        for (const Json &lj : pj["links"].arr) {
+            Link l;
+            l.kind = lj["kind"].as_string();
+            l.target = lj["target"].as_string();
+            l.label = lj["label"].as_string();
+            const auto &r = lj["rect"].arr;
+            if (r.size() == 4) l.rect = RectF{(float)r[0].as_number(), (float)r[1].as_number(), (float)r[2].as_number(), (float)r[3].as_number()};
+            if (!l.kind.empty()) p.links.push_back(std::move(l));
+        }
         for (const Json &lj : pj["layers"].arr) {
             Layer l;
             l.id = lj["id"].as_string();

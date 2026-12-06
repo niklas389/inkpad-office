@@ -8,6 +8,16 @@
 #include <QFile>
 #include <QRegularExpression>
 #include <QtDebug>
+#include <QPageSize>
+#include <QPainter>
+#include <QPdfWriter>
+#include "inkbridge.h"
+#include "inkcore/render.h"
+#include <cstring>
+#include <QDate>
+#include <QJsonObject>
+#include <QJsonDocument>
+#include <QJsonArray>
 
 #include "inkcore/export.h"
 #include "inkcore/storage.h"
@@ -242,9 +252,32 @@ QString NotesBackend::exportPdfOf(const QString &folder) {
         setStatus(QStringLiteral("Cannot write %1").arg(f.fileName()));
         return {};
     }
-    std::string pdf = export_pdf(nb);
-    f.write(pdf.data(), (qint64)pdf.size());
-    f.close();
+    bool hasBackground = false;
+    for (const Page &p : nb.pages) hasBackground |= !backgroundFile(p, folder).isEmpty();
+    if (!hasBackground) {
+        std::string pdf = export_pdf(nb);
+        f.write(pdf.data(), (qint64)pdf.size());
+        f.close();
+    } else {
+        // annotated PDF: each page as an image (PDF page + ink) at ~200 dpi
+        f.close();
+        QPdfWriter w(f.fileName());
+        w.setResolution(200);
+        w.setPageMargins(QMarginsF(0, 0, 0, 0));
+        QPainter painter;
+        for (size_t i = 0; i < nb.pages.size(); i++) {
+            const Page &p = nb.pages[i];
+            QSizeF pt = backgroundFile(p, folder).isEmpty() ? QSizeF(595, 595 * p.height / p.width)
+                                                             : m_pdf.pageSize(backgroundFile(p, folder), p.bg_page);
+            w.setPageSize(QPageSize(pt, QPageSize::Point));
+            if (i == 0) painter.begin(&w);
+            else w.newPage();
+            const int width = (int)(pt.width() / 72.0 * 200);
+            QImage img = renderPage(p, folder, width);
+            painter.drawImage(QRectF(0, 0, w.width(), w.height()), img);
+        }
+        painter.end();
+    }
     setStatus(QStringLiteral("Exported to Notes/Export/%1").arg(name));
     return f.fileName();
 }
@@ -297,6 +330,11 @@ void NotesBackend::save() {
         ok = save_manifest(*m_nb, m_folder.toStdString(), &err) && ok;
     if (ok) m_ed->mark_saved();
     else setStatus(QStringLiteral("Save failed: %1").arg(QString::fromStdString(err)));
+    m_thumbRev++;
+    emit thumbsChanged();
+    // preview for the launcher's Notes widget: the page last worked on
+    QImage thumb = renderPageImage((int)m_page, 300);
+    if (!thumb.isNull()) thumb.save(m_folder + QStringLiteral("/thumb.png"));
 }
 
 void NotesBackend::edited(bool full) {
@@ -400,26 +438,288 @@ void NotesBackend::deleteSelection() {
 void NotesBackend::copySelection() {
     if (!m_ed || m_sel.empty()) return;
     m_clip = m_ed->copy_selection(m_sel);
+    m_clipPageId = m_nb->pages[m_page].id;
     setStatus(QStringLiteral("%1 strokes copied").arg(m_clip.size()));
     emit selectionChanged();
 }
+void NotesBackend::cutSelection() {
+    if (!m_ed || m_sel.empty()) return;
+    copySelection();
+    deleteSelection();
+    setStatus(QStringLiteral("%1 strokes cut: go to a page and tap Paste").arg(m_clip.size()));
+}
 void NotesBackend::paste() {
     if (!m_ed || m_clip.empty()) return;
-    m_sel = m_ed->paste(m_page, layer(), m_clip, 40, 40);
+    // same page: offset so the copy is visible; another page: same position
+    const bool samePage = m_nb->pages[m_page].id == m_clipPageId;
+    const float off = samePage ? 40.0f : 0.0f;
+    m_sel = m_ed->paste(m_page, layer(), m_clip, off, off);
     emit selectionChanged();
     edited();
 }
+// Moves/scales the selection; links whose area lies inside the selection go
+// along (one undo step).
+void NotesBackend::transformSelection(const Affine &m) {
+    if (!m_ed || m_sel.empty()) return;
+    RectF b = m_ed->selection_bounds(m_sel);
+    std::vector<Link> links = m_nb->pages[m_page].links;
+    bool moved = false;
+    for (Link &l : links) {
+        if (l.rect.x0 < b.x0 - 2 || l.rect.y0 < b.y0 - 2 || l.rect.x1 > b.x1 + 2 || l.rect.y1 > b.y1 + 2) continue;
+        float x0 = m.a * l.rect.x0 + m.c * l.rect.y0 + m.e, y0 = m.b * l.rect.x0 + m.d * l.rect.y0 + m.f;
+        float x1 = m.a * l.rect.x1 + m.c * l.rect.y1 + m.e, y1 = m.b * l.rect.x1 + m.d * l.rect.y1 + m.f;
+        l.rect = RectF{std::min(x0, x1), std::min(y0, y1), std::max(x0, x1), std::max(y0, y1)};
+        moved = true;
+    }
+    m_ed->begin_group();
+    m_ed->transform_selection(m_sel, m);
+    if (moved) m_ed->set_links(m_page, std::move(links));
+    m_ed->end_group();
+    emit selectionChanged();
+    if (moved) emit pageChanged();
+    edited();
+}
+
 void NotesBackend::scaleSelection(double f) {
     if (!m_ed || m_sel.empty()) return;
     RectF b = m_ed->selection_bounds(m_sel);
-    m_ed->transform_selection(m_sel, Affine::scale((float)f, (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2));
-    emit selectionChanged();
-    edited();
+    transformSelection(Affine::scale((float)f, (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2));
 }
 void NotesBackend::rotateSelection(double degrees) {
     if (!m_ed || m_sel.empty()) return;
     RectF b = m_ed->selection_bounds(m_sel);
-    m_ed->transform_selection(m_sel, Affine::rotate((float)(degrees * M_PI / 180.0), (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2));
-    emit selectionChanged();
-    edited();
+    transformSelection(Affine::rotate((float)(degrees * M_PI / 180.0), (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2));
+}
+
+// ---- page overview
+
+void NotesBackend::goToPage(int i) {
+    if (!m_nb || i < 0 || i >= (int)m_nb->pages.size() || i == (int)m_page) return;
+    m_page = (size_t)i;
+    clearSelection();
+    emit pageChanged();
+}
+
+void NotesBackend::movePage(int from, int to) {
+    if (!m_ed || from < 0 || to < 0 || from >= pageCount() || to >= pageCount() || from == to) return;
+    const std::string current = m_nb->pages[m_page].id;
+    m_ed->move_page((size_t)from, (size_t)to);
+    for (size_t i = 0; i < m_nb->pages.size(); i++)
+        if (m_nb->pages[i].id == current) m_page = i;
+    clearSelection();
+    save();
+    emit pageChanged();
+    emit historyChanged();
+}
+
+void NotesBackend::duplicatePageAt(int i) {
+    if (!m_ed || i < 0 || i >= pageCount()) return;
+    const std::string current = m_nb->pages[m_page].id;
+    m_ed->duplicate_page((size_t)i);
+    for (size_t k = 0; k < m_nb->pages.size(); k++)
+        if (m_nb->pages[k].id == current) m_page = k;
+    save();
+    emit pageChanged();
+    emit historyChanged();
+}
+
+void NotesBackend::deletePageAt(int i) {
+    if (!m_ed || i < 0 || i >= pageCount()) return;
+    if (pageCount() == 1) {
+        setStatus(QStringLiteral("A notebook keeps at least one page"));
+        return;
+    }
+    const std::string current = m_nb->pages[m_page].id;
+    m_ed->delete_page((size_t)i);
+    m_page = std::min(m_page, m_nb->pages.size() - 1);
+    for (size_t k = 0; k < m_nb->pages.size(); k++)
+        if (m_nb->pages[k].id == current) m_page = k;
+    clearSelection();
+    save();
+    emit pageChanged();
+    emit historyChanged();
+}
+
+void NotesBackend::insertPageAfter(int i) {
+    if (!m_ed || i < 0 || i >= pageCount()) return;
+    m_page = m_ed->add_page((size_t)i, m_nb->pages[(size_t)i].tmpl);
+    clearSelection();
+    save();
+    emit pageChanged();
+    emit historyChanged();
+}
+
+// ---- rendering with PDF backgrounds
+
+QString NotesBackend::backgroundFile(const Page &p, const QString &folder) const {
+    if (p.bg_file.empty() || p.bg_page < 0) return {};
+    return (folder.isEmpty() ? m_folder : folder) + '/' + QString::fromStdString(p.bg_file);
+}
+
+void NotesBackend::applyBackground(const Page &p, float scale, QRect clip, uchar *ink, int stride, const QString &folder) {
+    const QString file = backgroundFile(p, folder);
+    if (file.isEmpty()) return;
+    QSize scaled((int)std::lround(p.width * scale), (int)std::lround(p.height * scale));
+    QImage bg = m_pdf.render(file, p.bg_page, scaled, clip);
+    if (!bg.isNull()) multiplyInto(ink, stride, bg, clip.width(), clip.height());
+}
+
+QImage NotesBackend::renderPageImage(int index, int width) {
+    if (!m_nb || index < 0 || index >= pageCount() || width < 8) return {};
+    return renderPage(m_nb->pages[(size_t)index], m_folder, width);
+}
+
+QImage NotesBackend::renderPage(const Page &p, const QString &folder, int width) {
+    const float scale = width / p.width;
+    GrayImage g(width, std::max(1, (int)std::lround(p.height * scale)));
+    render_page(p, g, RectF{0, 0, p.width, p.height}, scale);
+    applyBackground(p, scale, QRect(0, 0, g.width, g.height), g.px.data(), g.width, folder);
+    QImage img(g.width, g.height, QImage::Format_Grayscale8);
+    for (int y = 0; y < g.height; y++) memcpy(img.scanLine(y), &g.px[(size_t)y * g.width], (size_t)g.width);
+    return img;
+}
+
+// ---- PDF import
+
+QVariantList NotesBackend::pdfFiles() const {
+    // PDFs on the device storage, newest first (skips the notes folder itself)
+    QVariantList out;
+    const QString base = qEnvironmentVariable("INKNOTES_PDF_ROOT", QStringLiteral("/mnt/ext1"));
+    QList<QFileInfo> found;
+    std::function<void(const QString &, int)> walk = [&](const QString &dir, int depth) {
+        if (depth > 5 || found.size() > 500) return;
+        for (const QFileInfo &fi : QDir(dir).entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot)) {
+            if (fi.isDir()) {
+                if (fi.fileName().startsWith('.') || fi.filePath() == m_root || fi.fileName() == QLatin1String("system")) continue;
+                walk(fi.filePath(), depth + 1);
+            } else if (fi.suffix().compare(QLatin1String("pdf"), Qt::CaseInsensitive) == 0) {
+                found.push_back(fi);
+            }
+        }
+    };
+    walk(base, 0);
+    std::sort(found.begin(), found.end(), [](const QFileInfo &a, const QFileInfo &b) { return a.lastModified() > b.lastModified(); });
+    for (const QFileInfo &fi : found) {
+        QVariantMap m;
+        m[QStringLiteral("path")] = fi.filePath();
+        m[QStringLiteral("name")] = fi.completeBaseName();
+        m[QStringLiteral("where")] = QDir(base).relativeFilePath(fi.path());
+        out.push_back(m);
+    }
+    return out;
+}
+
+void NotesBackend::importPdf(const QString &path) {
+    const int n = m_pdf.pageCount(path);
+    if (n <= 0) {
+        setStatus(QStringLiteral("Cannot read %1").arg(QFileInfo(path).fileName()));
+        return;
+    }
+    const QString title = QFileInfo(path).completeBaseName();
+    Notebook nb = new_notebook(title.toStdString());
+    nb.pages.clear();
+    for (int i = 0; i < n; i++) {
+        Page p = new_page(Template::Blank);
+        QSizeF pt = m_pdf.pageSize(path, i);
+        p.width = 1404;
+        p.height = pt.width() > 0 ? (float)(1404.0 * pt.height() / pt.width()) : 1872;
+        p.bg_file = "source.pdf";
+        p.bg_page = i;
+        nb.pages.push_back(std::move(p));
+    }
+    const QString folder = folderFor(title);
+    std::string err;
+    if (!QDir().mkpath(folder) || !QFile::copy(path, folder + QStringLiteral("/source.pdf")) ||
+        !save_notebook(nb, folder.toStdString(), &err)) {
+        setStatus(QStringLiteral("Import failed %1").arg(QString::fromStdString(err)));
+        QDir(folder).removeRecursively();
+        return;
+    }
+    qInfo() << "imported" << path << n << "pages into" << folder;
+    refresh();
+    openNotebook(folder);
+}
+
+// ---- links to the planner
+
+static const char *kPlannerDir = "/mnt/ext1/applications/inkpad-planner";
+static const char *kPlannerApp = "/mnt/ext1/applications/inkpad-planner.app";
+
+QVariantList NotesBackend::plannerTasks() const {
+    // open tasks from the planner's cache (cache/tasks.json, VTODO in "ics")
+    QVariantList out;
+    QFile f(qEnvironmentVariable("INKNOTES_PLANNER_DIR", QString::fromLatin1(kPlannerDir)) + QStringLiteral("/cache/tasks.json"));
+    if (!f.open(QIODevice::ReadOnly)) return out;
+    const QJsonArray tasks = QJsonDocument::fromJson(f.readAll()).object().value(QStringLiteral("tasks")).toArray();
+    for (const QJsonValue &v : tasks) {
+        const QJsonObject o = v.toObject();
+        const QString ics = o.value(QStringLiteral("ics")).toString();
+        auto field = [&ics](const QString &name) {
+            QRegularExpression re(QStringLiteral("(?:^|\\n)%1(?:;[^:\\n]*)?:([^\\r\\n]*)").arg(name));
+            auto m = re.match(ics);
+            return m.hasMatch() ? m.captured(1).trimmed() : QString();
+        };
+        const QString status = field(QStringLiteral("STATUS"));
+        if (status == QLatin1String("COMPLETED") || status == QLatin1String("CANCELLED")) continue;
+        QString title = field(QStringLiteral("SUMMARY"));
+        title.replace(QStringLiteral("\\,"), QStringLiteral(",")).replace(QStringLiteral("\\;"), QStringLiteral(";"));
+        QVariantMap m;
+        m[QStringLiteral("id")] = o.value(QStringLiteral("id")).toString();
+        m[QStringLiteral("title")] = title.isEmpty() ? QStringLiteral("(no title)") : title;
+        const QString due = field(QStringLiteral("DUE")).left(8);
+        m[QStringLiteral("due")] = due.size() == 8 ? QDate::fromString(due, QStringLiteral("yyyyMMdd")).toString(Qt::ISODate) : QString();
+        out.push_back(m);
+    }
+    return out;
+}
+
+QVariantList NotesBackend::links() const {
+    QVariantList out;
+    if (!m_nb) return out;
+    const Page &p = m_nb->pages[m_page];
+    for (size_t i = 0; i < p.links.size(); i++) {
+        const Link &l = p.links[i];
+        QVariantMap m;
+        m[QStringLiteral("index")] = (int)i;
+        m[QStringLiteral("kind")] = QString::fromStdString(l.kind);
+        m[QStringLiteral("label")] = QString::fromStdString(l.label);
+        m[QStringLiteral("target")] = QString::fromStdString(l.target);
+        m[QStringLiteral("rect")] = QRectF(l.rect.x0, l.rect.y0, l.rect.x1 - l.rect.x0, l.rect.y1 - l.rect.y0);
+        out.push_back(m);
+    }
+    return out;
+}
+
+void NotesBackend::addLink(const QString &kind, const QString &target, const QString &label) {
+    if (!m_ed || m_sel.empty()) {
+        setStatus(QStringLiteral("Select strokes with the lasso first"));
+        return;
+    }
+    std::vector<Link> links = m_nb->pages[m_page].links;
+    links.push_back(Link{kind.toStdString(), target.toStdString(), label.toStdString(), m_ed->selection_bounds(m_sel)});
+    m_ed->set_links(m_page, std::move(links));
+    save();
+    emit pageChanged();
+    emit historyChanged();
+}
+
+void NotesBackend::removeLink(int index) {
+    if (!m_ed || index < 0 || index >= (int)m_nb->pages[m_page].links.size()) return;
+    std::vector<Link> links = m_nb->pages[m_page].links;
+    links.erase(links.begin() + index);
+    m_ed->set_links(m_page, std::move(links));
+    save();
+    emit pageChanged();
+    emit historyChanged();
+}
+
+void NotesBackend::openLink(int index) {
+    if (!m_nb || index < 0 || index >= (int)m_nb->pages[m_page].links.size()) return;
+    const Link &l = m_nb->pages[m_page].links[(size_t)index];
+    QStringList args;
+    if (l.kind == "day") args << QStringLiteral("--view") << QStringLiteral("day") << QStringLiteral("--date") << QString::fromStdString(l.target);
+    else args << QStringLiteral("--view") << QStringLiteral("tasks") << QStringLiteral("--task") << QString::fromStdString(l.target);
+    qInfo() << "open link" << QString::fromStdString(l.kind) << QString::fromStdString(l.target);
+    save();
+    inkbridge::start_app(QString::fromLatin1(kPlannerApp), args, QStringLiteral("Planner"));
 }

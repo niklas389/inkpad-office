@@ -231,6 +231,21 @@ static void test_render_and_export() {
     CHECK(png.compare(1, 3, "PNG") == 0);
 }
 
+static void test_background_links_roundtrip() {
+    Notebook nb = new_notebook("bg");
+    nb.pages[0].bg_file = "source.pdf";
+    nb.pages[0].bg_page = 3;
+    nb.pages[0].links.push_back(Link{"day", "2026-12-24", "Christmas", RectF{10, 20, 300, 80}});
+    std::string dir = "/tmp/inkcore-test-bg";
+    std::string err;
+    CHECK(save_notebook(nb, dir, &err));
+    Notebook back;
+    CHECK(load_notebook(dir, back, &err));
+    CHECK(back.pages[0].bg_file == "source.pdf" && back.pages[0].bg_page == 3);
+    CHECK(back.pages[0].links.size() == 1 && back.pages[0].links[0].target == "2026-12-24");
+    CHECK(back.pages[0].links[0].rect.x1 == 300 && back.pages[0].links[0].label == "Christmas");
+}
+
 static void test_templates() {
     for (int i = 0; i < kTemplateCount; i++) {
         Template t;
@@ -275,6 +290,7 @@ int main() {
     test_erasers();
     test_undo_group();
     test_templates();
+    test_background_links_roundtrip();
     test_lasso_transform_paste();
     test_pages_layers();
     test_render_and_export();

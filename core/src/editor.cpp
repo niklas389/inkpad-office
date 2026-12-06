@@ -319,6 +319,12 @@ void Editor::set_template(size_t page, Template t, float spacing) {
     commit_page(page, std::move(before), true);
 }
 
+void Editor::set_links(size_t page, std::vector<Link> links) {
+    Page before = nb_.pages[page];
+    nb_.pages[page].links = std::move(links);
+    commit_page(page, std::move(before), true);
+}
+
 size_t Editor::add_layer(size_t page, const std::string &name) {
     Page before = nb_.pages[page];
     nb_.pages[page].layers.push_back(new_layer(name));

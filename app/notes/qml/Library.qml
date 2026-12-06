@@ -16,7 +16,7 @@ Item {
             Btn { icon: "prev"; visible: notes.currentFolder !== ""; onClicked: notes.upFolder() }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
-                width: 560
+                width: 440
                 elide: Text.ElideLeft
                 text: notes.currentFolder === "" ? "Notebooks" : notes.currentFolder.split("/").join("  ›  ")
                 font.pixelSize: 38
@@ -32,6 +32,7 @@ Item {
                 onClicked: nameDlg.ask("notebook", "", "New notebook",
                                        "Notes " + Qt.formatDateTime(new Date(), "yyyy-MM-dd"))
             }
+            Btn { objectName: "importPdf"; text: "Import PDF"; onClicked: pdfDlg.open() }
             Btn { text: "Close"; onClicked: Qt.quit() }
         }
         Rectangle { anchors { left: parent.left; right: parent.right; bottom: parent.bottom } height: 2; color: "black" }
@@ -132,4 +133,5 @@ Item {
         }
     }
     MoveDialog { id: moveDlg }
+    PdfDialog { id: pdfDlg }
 }

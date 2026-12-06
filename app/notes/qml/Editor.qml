@@ -37,7 +37,7 @@ Item {
             anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
             spacing: 8
             Btn { icon: "prev"; enabledLook: notes.pageIndex > 0; onClicked: notes.prevPage() }
-            Text { anchors.verticalCenter: parent.verticalCenter; text: (notes.pageIndex + 1) + "/" + notes.pageCount; font.pixelSize: 28; width: 80; horizontalAlignment: Text.AlignHCenter }
+            Btn { objectName: "pagesButton"; text: (notes.pageIndex + 1) + " / " + notes.pageCount; onClicked: overview.open() }
             Btn { icon: "next"; enabledLook: notes.pageIndex + 1 < notes.pageCount; onClicked: notes.nextPage() }
             Btn { icon: "addpage"; onClicked: notes.addPage() }
         }
@@ -74,7 +74,7 @@ Item {
         id: canvas
         objectName: "canvas"
         backend: notes
-        enabled: !picker.visible
+        enabled: !picker.visible && !overview.visible && !linkDlg.visible
         anchors { left: parent.left; right: parent.right; top: toolbar.bottom; bottom: bottom.top }
     }
 
@@ -89,12 +89,13 @@ Item {
             anchors { left: parent.left; leftMargin: 10; verticalCenter: parent.verticalCenter }
             spacing: 8
             Btn { text: "Delete"; enabledLook: notes.hasSelection; onClicked: notes.deleteSelection() }
+            Btn { text: "Cut"; enabledLook: notes.hasSelection; onClicked: notes.cutSelection() }
             Btn { text: "Copy"; enabledLook: notes.hasSelection; onClicked: notes.copySelection() }
             Btn { text: "Paste"; enabledLook: notes.hasClipboard; onClicked: notes.paste() }
-            Btn { text: "Smaller"; enabledLook: notes.hasSelection; onClicked: notes.scaleSelection(0.8) }
-            Btn { text: "Bigger"; enabledLook: notes.hasSelection; onClicked: notes.scaleSelection(1.25) }
             Btn { text: "Rotate"; enabledLook: notes.hasSelection; onClicked: notes.rotateSelection(90) }
-            Text { anchors.verticalCenter: parent.verticalCenter; text: notes.hasSelection ? "Drag inside the box to move" : "Circle strokes to select"; font.pixelSize: 22 }
+            Btn { objectName: "linkButton"; text: "Link"; enabledLook: notes.hasSelection || notes.links.length > 0; onClicked: linkDlg.open() }
+            Text { anchors.verticalCenter: parent.verticalCenter; width: 330; wrapMode: Text.WordWrap; font.pixelSize: 20
+                   text: notes.hasSelection ? "Drag the box to move, the black corner to resize" : "Circle strokes to select" }
         }
         Row {
             visible: notes.mode !== "lasso"
@@ -107,6 +108,7 @@ Item {
         }
         Text {
             anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
+            visible: notes.mode !== "lasso"
             text: notes.status !== "" ? notes.status : (canvas.penSeen ? "Pen active, finger ignored" : "")
             font.pixelSize: 20
             color: "#444444"
@@ -121,5 +123,18 @@ Item {
         visible: false
         anchors.centerIn: canvas
         onDone: visible = false
+    }
+
+    PageOverview {
+        id: overview
+        objectName: "overview"
+        anchors { left: parent.left; right: parent.right; top: top.bottom; bottom: parent.bottom }
+        onClosed: visible = false
+    }
+    LinkDialog {
+        id: linkDlg
+        objectName: "linkDialog"
+        anchors { left: parent.left; right: parent.right; top: top.bottom; bottom: parent.bottom }
+        onClosed: visible = false
     }
 }

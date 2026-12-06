@@ -5,6 +5,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QMutex>
 #include <QQmlApplicationEngine>
@@ -29,6 +30,24 @@
 #include "themeicons.h"
 #include "notesbackend.h"
 #include "pagecanvas.h"
+#include <QQuickImageProvider>
+
+// "image://thumb/<page index>/<revision>": page thumbnails for the overview.
+// Synchronous (GUI thread), because the notebook is not thread safe.
+class ThumbProvider : public QQuickImageProvider {
+public:
+    explicit ThumbProvider(NotesBackend *b) : QQuickImageProvider(QQuickImageProvider::Image), m_b(b) {}
+    QImage requestImage(const QString &id, QSize *size, const QSize &requested) override {
+        const int index = id.section(QLatin1Char('/'), 0, 0).toInt();
+        QImage img = m_b->renderPageImage(index, requested.width() > 0 ? requested.width() : 300);
+        if (!img.isNull() && requested.height() > 0 && img.height() > requested.height())
+            img = img.scaledToHeight(requested.height(), Qt::SmoothTransformation);
+        if (size) *size = img.size();
+        return img;
+    }
+private:
+    NotesBackend *m_b;
+};
 
 static QtMessageHandler g_platformHandler = nullptr;
 static QMutex g_logMutex;
@@ -162,6 +181,7 @@ int main(int argc, char *argv[]) {
     QQmlApplicationEngine engine;
     engine.addImportPath(QStringLiteral("/ebrmain/qml"));
     engine.addImageProvider(QStringLiteral("theme"), new ThemeIconProvider);
+    engine.addImageProvider(QStringLiteral("thumb"), new ThumbProvider(&backend));
     engine.rootContext()->setContextProperty(QStringLiteral("panelHeight"), inkbridge::panel_height());
     engine.rootContext()->setContextProperty(QStringLiteral("notes"), &backend);
     QObject::connect(&engine, &QQmlApplicationEngine::warnings, [](const QList<QQmlError> &w) {
@@ -189,6 +209,22 @@ int main(int argc, char *argv[]) {
         qInfo() << "libtest: Uni items" << backend.notebooks().size() << "folders total" << backend.allFolders().size();
         qInfo() << "libtest: demo moved" << QFile::exists(root + QStringLiteral("/Uni/Maths/demo/notebook.json"))
                 << "Work" << QDir(root + QStringLiteral("/Work")).exists();
+    }
+    // Command line (used by the launcher's Notes widget via InkView NewTask):
+    //   --open <notebook folder>   open that notebook
+    //   --new [<folder>]           new notebook in that library folder (top level if omitted)
+    {
+        const QStringList args = app.arguments();
+        for (int i = 1; i < args.size(); i++) {
+            if (args[i] == QLatin1String("--open") && i + 1 < args.size()) {
+                const QString nb = args[++i];
+                backend.openFolder(QFileInfo(nb).path());
+                backend.openNotebook(nb);
+            } else if (args[i] == QLatin1String("--new")) {
+                if (i + 1 < args.size() && !args[i + 1].startsWith(QLatin1String("--"))) backend.openFolder(args[++i]);
+                backend.createNotebook(QString());
+            }
+        }
     }
     if (qEnvironmentVariableIsSet("INKNOTES_OPEN")) backend.openNotebook(qEnvironmentVariable("INKNOTES_OPEN"));
     if (qEnvironmentVariableIsSet("INKNOTES_SELFTEST")) {
@@ -274,6 +310,119 @@ int main(int argc, char *argv[]) {
             qInfo() << "selftest: touch stroke samples" << (strokes.empty() ? 0 : (int)strokes.back()->samples.size())
                     << "last x" << (strokes.empty() ? 0.f : strokes.back()->samples.back().x);
             qInfo() << "selftest: done, undo available" << backend.canUndo();
+        });
+    }
+    if (qEnvironmentVariableIsSet("INKNOTES_FEATTEST")) {
+        // v14 features: resize handle, links, cut/paste across pages, page
+        // overview operations, PDF import. Screenshots go to INKNOTES_FEATTEST.<n>.png
+        QTimer::singleShot(1500, &app, [&engine, &backend] {
+            auto *w = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+            QQuickItem *c = nullptr, *ov = nullptr, *ld = nullptr;
+            std::function<void(QQuickItem *)> find = [&](QQuickItem *it) {
+                if (it->objectName() == QLatin1String("canvas")) c = it;
+                if (it->objectName() == QLatin1String("overview")) ov = it;
+                if (it->objectName() == QLatin1String("linkDialog")) ld = it;
+                for (QQuickItem *ch : it->childItems()) find(ch);
+            };
+            if (w) find(w->contentItem());
+            if (!c || !ov) { qWarning() << "feattest: items missing"; return; }
+            const QString out = qEnvironmentVariable("INKNOTES_FEATTEST");
+            auto shot = [w, out](int n) {
+                QCoreApplication::processEvents();
+                w->grabWindow().save(out + QStringLiteral(".%1.png").arg(n));
+            };
+            auto send = [w, c](QEvent::Type t, QPointF p) {
+                QPointF sp = c->mapToScene(p);
+                QMouseEvent e(t, sp, sp, w->mapToGlobal(sp), Qt::LeftButton,
+                              t == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+                QCoreApplication::sendEvent(w, &e);
+            };
+            auto stroke = [send](QList<QPointF> pts) {
+                send(QEvent::MouseButtonPress, pts.first());
+                for (const QPointF &p : pts) send(QEvent::MouseMove, p);
+                send(QEvent::MouseButtonRelease, pts.last());
+            };
+            auto toItem = [c](float px, float py) {
+                const float s = c->property("zoom").toFloat();
+                Q_UNUSED(s);
+                // fit scale: item width / page width; page centred horizontally
+                const float fit = std::min(c->width() / 1404.0, c->height() / 1872.0);
+                const float ox = std::round((c->width() - 1404 * fit) / 2), oy = 0;
+                return QPointF(ox + px * fit, oy + py * fit);
+            };
+            auto strokes = [&backend] { return (int)backend.page()->layers[0].strokes.size(); };
+            backend.setTool(QStringLiteral("ballpoint"));
+            QList<QPointF> word;
+            for (int i = 0; i <= 20; i++) word << toItem(300 + i * 15, 400 + (i % 2 ? 40 : 0));
+            stroke(word);
+            backend.setMode(QStringLiteral("lasso"));
+            stroke({toItem(250, 330), toItem(700, 330), toItem(700, 500), toItem(250, 500), toItem(250, 330)});
+            auto bounds = [&backend] { return backend.editor()->selection_bounds(backend.selection()); };
+            inkcore::RectF b0 = bounds();
+            // drag the resize handle (bottom-right corner) outwards by half the size
+            const QPointF h = toItem(b0.x1, b0.y1) + QPointF(6, 6);
+            const float grow = ((b0.x1 - b0.x0) + (b0.y1 - b0.y0)) / 2;
+            stroke({h, h + QPointF(grow * 0.5, grow * 0.5) * (c->width() / 1404.0), h + QPointF(grow, grow) * std::min(c->width() / 1404.0, c->height() / 1872.0)});
+            inkcore::RectF b1 = bounds();
+            qInfo() << "feattest: resize width" << (b0.x1 - b0.x0) << "->" << (b1.x1 - b1.x0) << "top-left" << b0.x0 << b0.y0 << "->" << b1.x0 << b1.y0;
+            backend.addLink(QStringLiteral("day"), QStringLiteral("2026-12-08"), QStringLiteral("Tue 8 Dec"));
+            backend.addLink(QStringLiteral("task"), QStringLiteral("/niklas/tasks/x.ics"), QStringLiteral("Buy paper"));
+            qInfo() << "feattest: links" << backend.links().size();
+            shot(1);
+            if (ld) {
+                QMetaObject::invokeMethod(ld, "open");
+                shot(6);
+                ld->setProperty("tab", QStringLiteral("task"));
+                shot(7);
+                QMetaObject::invokeMethod(ld, "closed");
+            }
+            // moving the selection moves its links too
+            const QRectF lr0 = backend.links().value(0).toMap().value(QStringLiteral("rect")).toRectF();
+            const QPointF mid = toItem((b1.x0 + b1.x1) / 2, (b1.y0 + b1.y1) / 2);
+            stroke({mid, mid + QPointF(0, 100)});
+            const QRectF lr1 = backend.links().value(0).toMap().value(QStringLiteral("rect")).toRectF();
+            qInfo() << "feattest: link moved with selection" << (lr1.top() - lr0.top());
+            // cut, then paste on a new page: same position
+            const int before = strokes();
+            const inkcore::RectF bc = bounds();
+            backend.cutSelection();
+            const int afterCut = strokes();
+            backend.addPage();
+            backend.paste();
+            const inkcore::RectF bp = bounds();
+            qInfo() << "feattest: cut" << before << "->" << afterCut << "paste on page" << backend.pageIndex() + 1 << "strokes" << strokes()
+                    << "same position" << (std::fabs(bp.x0 - bc.x0) < 1 && std::fabs(bp.y0 - bc.y0) < 1);
+            backend.clearSelection();
+            // page overview operations
+            backend.duplicatePageAt(1);
+            backend.insertPageAfter(0);
+            const int n = backend.pageCount();
+            backend.movePage(n - 1, 0);
+            backend.deletePageAt(1);
+            qInfo() << "feattest: pages" << n << "->" << backend.pageCount() << "current" << backend.pageIndex();
+            QMetaObject::invokeMethod(ov, "open");
+            QTimer::singleShot(800, [=, &backend]() mutable {
+                shot(2);
+                QMetaObject::invokeMethod(ov, "closed");
+                // PDF import: export this notebook, then import the PDF
+                const QString pdf = backend.exportPdf();
+                qInfo() << "feattest: exported" << pdf << QFileInfo(pdf).size();
+                backend.importPdf(pdf);
+                qInfo() << "feattest: imported pages" << backend.pageCount() << "bg" << QString::fromStdString(backend.page()->bg_file) << backend.page()->bg_page;
+                shot(4);
+                backend.setTool(QStringLiteral("pencil"));
+                backend.setMode(QStringLiteral("draw"));
+                QList<QPointF> sig;
+                for (int i = 0; i <= 30; i++) sig << toItem(200 + i * 25, 1500 + 30 * std::sin(i * 0.6));
+                stroke(sig);
+                QTimer::singleShot(1500, [=, &backend]() mutable {
+                    shot(3);
+                    const QString pdf2 = backend.exportPdf();
+                    qInfo() << "feattest: annotated export" << pdf2 << QFileInfo(pdf2).size();
+                    qInfo() << "feattest: done";
+                    QCoreApplication::quit();
+                });
+            });
         });
     }
     if (qEnvironmentVariableIsSet("INKNOTES_SCREENSHOT")) {

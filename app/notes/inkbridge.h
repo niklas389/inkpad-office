@@ -2,6 +2,8 @@
 // not provide: pen pressure / pen-vs-finger, and fast black-and-white ink
 // updates (DynamicUpdateBW) that bypass Qt's slower repaint path.
 #pragma once
+#include <QString>
+#include <QStringList>
 
 struct PenInfo {
     bool valid = false;
@@ -27,7 +29,8 @@ void draw_segment(int x0, int y0, int x1, int y1, int width);
 void draw_white_box(int x, int y, int w, int h);  // erase feedback
 void flush();
 void full_update();
-int panel_height();                 // PocketBook status bar height at the bottom (0 off-device)                 // full refresh of the panel (clears ghosting)
+int panel_height();
+void start_app(const QString &path, const QStringList &args, const QString &title);  // InkView NewTask                 // PocketBook status bar height at the bottom (0 off-device)                 // full refresh of the panel (clears ghosting)
 // Direct access to the InkView screen buffer (8-bit grey), for fast updates
 // of rendered content. Returns nullptr if the canvas does not look as expected.
 struct Framebuffer { unsigned char *addr; int width, height, stride; };

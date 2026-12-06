@@ -7,6 +7,8 @@
 #include <vector>
 
 #include "inkcore/editor.h"
+#include "pdfpages.h"
+#include <QImage>
 #include "inkcore/model.h"
 
 class NotesBackend : public QObject {
@@ -27,6 +29,8 @@ class NotesBackend : public QObject {
     Q_PROPERTY(bool hasClipboard READ hasClipboard NOTIFY selectionChanged)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
     Q_PROPERTY(QString rootDir READ rootDir CONSTANT)
+    Q_PROPERTY(int thumbRev READ thumbRev NOTIFY thumbsChanged)
+    Q_PROPERTY(QVariantList links READ links NOTIFY pageChanged)
     Q_PROPERTY(QString currentFolder READ currentFolder NOTIFY notebooksChanged)  // relative to rootDir, "" = top
 
 public:
@@ -51,6 +55,8 @@ public:
     QString status() const { return m_status; }
     QString rootDir() const { return m_root; }
     QString currentFolder() const { return m_dir; }
+    int thumbRev() const { return m_thumbRev; }
+    QVariantList links() const;
 
     void setTool(const QString &t);
     void setMode(const QString &m);
@@ -80,13 +86,35 @@ public:
     Q_INVOKABLE void redo();
     Q_INVOKABLE void deleteSelection();
     Q_INVOKABLE void copySelection();
+    Q_INVOKABLE void cutSelection();
+    // page overview
+    Q_INVOKABLE void goToPage(int i);
+    Q_INVOKABLE void movePage(int from, int to);
+    Q_INVOKABLE void duplicatePageAt(int i);
+    Q_INVOKABLE void deletePageAt(int i);
+    Q_INVOKABLE void insertPageAfter(int i);
+    // PDF import
+    Q_INVOKABLE QVariantList pdfFiles() const;
+    Q_INVOKABLE void importPdf(const QString &path);
+    // planner links (on the current lasso selection)
+    Q_INVOKABLE QVariantList plannerTasks() const;
+    Q_INVOKABLE void addLink(const QString &kind, const QString &target, const QString &label);
+    Q_INVOKABLE void removeLink(int index);
+    Q_INVOKABLE void openLink(int index);
     Q_INVOKABLE void paste();
     Q_INVOKABLE void scaleSelection(double f);
+    void transformSelection(const inkcore::Affine &m);
     Q_INVOKABLE void rotateSelection(double degrees);
     Q_INVOKABLE void clearSelection();
 
     // used by PageCanvas
     inkcore::Page *page();
+    QImage renderPageImage(int index, int width);  // thumbnails, PDF export
+    // multiply the page's PDF background (if any) into ink rendered at `scale`;
+    // clip is in scaled-page pixels, ink has the clip's size
+    void applyBackground(const inkcore::Page &p, float scale, QRect clip, uchar *ink, int stride, const QString &folder = QString());
+    QString backgroundFile(const inkcore::Page &p, const QString &folder = QString()) const;
+    QImage renderPage(const inkcore::Page &p, const QString &folder, int width);
     inkcore::Editor *editor() { return m_ed.get(); }
     size_t layer() const { return 0; }
     inkcore::Tool toolEnum() const;
@@ -105,6 +133,7 @@ signals:
     void historyChanged();
     void selectionChanged();
     void statusChanged();
+    void thumbsChanged();
 
 private:
     void setStatus(const QString &s);
@@ -126,5 +155,8 @@ private:
     int m_size = 1;
     inkcore::Selection m_sel;
     std::vector<inkcore::StrokePtr> m_clip;
+    std::string m_clipPageId;
+    int m_thumbRev = 0;
+    PdfPages m_pdf;
     QString m_status;
 };

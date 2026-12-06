@@ -87,12 +87,24 @@ constexpr int kTemplateCount = 7;
 const char *template_name(Template t);
 bool template_from_name(const std::string &s, Template &out);
 
+// A link from an area of a page to something outside the notebook, e.g. a
+// planner day ("day", target "2026-12-24") or task ("task", target = task id).
+struct Link {
+    std::string kind, target, label;
+    RectF rect;  // page coordinates
+};
+
 struct Page {
     std::string id;
     float width = 1404, height = 1872;  // InkPad One portrait, 226 dpi
     Template tmpl = Template::Blank;
     float tmpl_spacing = 60;            // line/grid spacing in page units (~6.7 mm)
     std::vector<Layer> layers;          // bottom to top; never empty after new_page()
+    // Optional background: page bg_page (0-based) of a PDF stored in the
+    // notebook folder (bg_file, relative). Rendering it is up to the app.
+    std::string bg_file;
+    int bg_page = -1;
+    std::vector<Link> links;
 };
 
 struct Notebook {

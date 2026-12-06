@@ -50,6 +50,7 @@ public:
     void delete_page(size_t page);
     void move_page(size_t from, size_t to);
     void set_template(size_t page, Template t, float spacing);
+    void set_links(size_t page, std::vector<Link> links);
     size_t duplicate_page(size_t page);
 
     // layers

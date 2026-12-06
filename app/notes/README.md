@@ -23,6 +23,11 @@ Log: `inkpad-office/notes.log`.
 - Icons: taken at runtime from the device theme (InkView `GetResource`, names from Line.pbt, see `themeicons.cpp`), so they match the stock apps; active = white icon on a black disc like the stock tools. `icons/make-icons.py` writes thin SVG fallbacks (emulator, missing names, fineliner).
 - Bottom inset: the PocketBook status bar covers the bottom of the window (136 px on the InkPad One); the UI keeps clear of InkView `PanelHeight()` (136 if it reports 0; `INKNOTES_PANEL` overrides).
 - Library folders: any directory under `Notes/` without `notebook.json` is a folder (top-level `Export/` excluded). Folders first, then notebooks; create, rename (notebook = title, folder = directory), move (into any folder, not into itself), delete (folders only when empty). Names come from a QML TextInput that asks the PocketBook keyboard (`Qt.inputMethod.show()`); `INKNOTES_LIBTEST=1` exercises the operations.
+- Page overview (tap the page number): thumbnails of all pages (`image://thumb/<page>/<rev>`, rendered on the GUI thread). Tap opens a page; press and hold selects one for move left/right, duplicate, new page after, delete.
+- Lasso: Cut, Copy, Paste (on another page the strokes keep their position), Rotate, and a resize handle at the bottom-right corner of the selection (scales about the top-left corner). Links inside the selection move and scale with it, in the same undo step.
+- Planner links (lasso, then Link): a calendar day or an open task from the planner's `cache/tasks.json`. A chip next to the strokes opens the planner with `--view day --date D` or `--view tasks --task <id>` (InkView `NewTask`); a finger or pen tap shorter than 0.8 s counts. Links are stored per page in `notebook.json` ("links").
+- PDF import (Library, Import PDF): lists PDFs on `/mnt/ext1` (`INKNOTES_PDF_ROOT`), copies the file into a new notebook as `source.pdf`, one page per PDF page (width 1404, height from the PDF). Pages are rendered with Qt PDF (device `libQt6Pdf`) and multiplied under the ink. Export of such notebooks rasterises at 200 dpi.
+- Command line (for the launcher): `--open <notebook folder>`, `--new [<library folder>]`. Saving writes `thumb.png` (300 px wide, page last worked on).
 - Crash reports: on a fatal signal, `notes.log` gets the fault address, PC, LR and code pointers from the stack as `module+offset` (the binary exports its symbols for this).
 
 ## Build
@@ -34,4 +39,4 @@ make -C app/notes QT_HOST=~/qt/6.10.3/gcc_64 DEVICE_ROOT=<extracted rootfs>
 
 ## Checked in emulation (qemu-arm, device libraries, offscreen platform, 1404x1872)
 
-Starts, lists notebooks, opens one, renders the page (~220 ms for a full page under emulation), and a scripted self-test (`INKNOTES_SELFTEST=1`) draws with two tools, erases an area, lasso-selects and moves strokes, and saves. The InkView paths (live ink, pen data) only run on the device.
+Starts, lists notebooks, opens one, renders the page (~220 ms for a full page under emulation), and a scripted self-test (`INKNOTES_SELFTEST=1`) draws with two tools, erases an area, lasso-selects and moves strokes, and saves. `INKNOTES_FEATTEST=<prefix>` checks the v14 features (resize, links, cut/paste across pages, page operations, PDF export, import and annotation) and saves screenshots. The InkView paths (live ink, pen data) only run on the device.

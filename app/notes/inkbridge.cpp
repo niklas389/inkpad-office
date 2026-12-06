@@ -1,6 +1,9 @@
 #include "inkbridge.h"
 
 #include <QGuiApplication>
+#include <QtDebug>
+#include <QVector>
+#include <QStringList>
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -11,6 +14,7 @@ void FillArea(int x, int y, int w, int h, int color);
 void DynamicUpdateBW(int x, int y, int w, int h);
 void FullUpdate(void);
 int PanelHeight(void);
+int NewTask(const char *path, char *const args[], const char *appname, const char *name, void *icon, unsigned int flags);
 void *GetLastTouchSection(unsigned int index);
 unsigned int GetTouchContainerLength(unsigned int index);
 int ScreenWidth(void);
@@ -142,6 +146,20 @@ const Framebuffer *framebuffer() {
 }
 
 void mark(int x, int y, int w, int h) { grow(x, y, w, h); }
+
+void start_app(const QString &path, const QStringList &args, const QString &title) {
+    qInfo() << "start app" << path << args;
+    if (!available()) return;
+    // as the launcher does: argv[0] = path, then the arguments
+    QList<QByteArray> store{path.toLocal8Bit()};
+    for (const QString &a : args) store << a.toLocal8Bit();
+    QVector<char *> argv;
+    for (QByteArray &b : store) argv << b.data();
+    argv << nullptr;
+    const QByteArray appname = path.section('/', -1).toLocal8Bit(), name = title.toLocal8Bit();
+    int rc = NewTask(store[0].constData(), argv.data(), appname.constData(), name.constData(), nullptr, 0);
+    qInfo() << "NewTask ->" << rc;
+}
 
 int panel_height() {
     if (qEnvironmentVariableIsSet("INKNOTES_PANEL")) return qEnvironmentVariableIntValue("INKNOTES_PANEL");

@@ -147,6 +147,30 @@ void PageCanvas::renderItemRect(QRect ir) {
     RectF view{(pr.left() - m_ox) / m_scale, (pr.top() - m_oy) / m_scale,
                (pr.right() + 1 - m_ox) / m_scale, (pr.bottom() + 1 - m_oy) / m_scale};
     render_page(*p, g, view, m_scale);
+    if (!m_backend->backgroundFile(*p).isEmpty()) {
+        // PDF background for the whole view, cached until page/zoom/pan change
+        const QString key = QStringLiteral("%1/%2/%3/%4/%5x%6").arg(QString::fromStdString(p->id)).arg(m_scale).arg(m_ox).arg(m_oy)
+                                .arg(m_img.width()).arg(m_img.height());
+        if (key != m_bgKey) {
+            QElapsedTimer t;
+            t.start();
+            QRect pageItem = itemRectOf(RectF{0, 0, p->width, p->height}).intersected(m_img.rect());
+            m_bg = QImage(m_img.size(), QImage::Format_Grayscale8);
+            m_bg.fill(255);
+            QImage part(pageItem.size(), QImage::Format_Grayscale8);
+            part.fill(255);
+            m_backend->applyBackground(*p, m_scale, pageItem.translated(-(int)m_ox, -(int)m_oy), part.bits(), (int)part.bytesPerLine());
+            for (int y = 0; y < part.height(); y++)
+                memcpy(m_bg.scanLine(pageItem.top() + y) + pageItem.left(), part.constScanLine(y), (size_t)part.width());
+            m_bgKey = key;
+            qInfo() << "PDF background rendered in" << t.elapsed() << "ms";
+        }
+        for (int y = 0; y < g.height; y++) {
+            uchar *row = &g.px[(size_t)y * g.width];
+            const uchar *b = m_bg.constScanLine(pr.top() + y) + pr.left();
+            for (int x = 0; x < g.width; x++) row[x] = (uchar)((row[x] * b[x] + 127) / 255);
+        }
+    }
     for (int y = 0; y < g.height; y++)
         memcpy(m_img.scanLine(pr.top() + y) + pr.left(), &g.px[(size_t)y * g.width], (size_t)g.width);
 }
@@ -175,7 +199,76 @@ void PageCanvas::paint(QPainter *painter) {
         painter->setBrush(Qt::NoBrush);
         painter->drawRect(QRectF(m_ox + b.x0 * m_scale - 6, m_oy + b.y0 * m_scale - 6,
                                  (b.x1 - b.x0) * m_scale + 12, (b.y1 - b.y0) * m_scale + 12));
+        // resize handle: drag with the pen, scales about the top-left corner
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(Qt::black);
+        const QRectF h = handleRect();
+        painter->drawRect(h.adjusted(8, 8, -8, -8));
     }
+    // planner links: a chip next to the linked strokes; a tap opens the planner
+    if (m_backend) {
+        const QVariantList links = m_backend->links();
+        QFont f = painter->font();
+        f.setPixelSize(24);
+        painter->setFont(f);
+        painter->setRenderHint(QPainter::Antialiasing, true);
+        for (const auto &c : chipRects()) {
+            const QVariantMap l = links.value(c.first).toMap();
+            const QRectF lr = l.value(QStringLiteral("rect")).toRectF();
+            painter->setPen(QPen(Qt::black, 2, Qt::DotLine));
+            painter->setBrush(Qt::NoBrush);
+            painter->drawLine(QPointF(m_ox + lr.left() * m_scale, m_oy + lr.bottom() * m_scale + 6),
+                              QPointF(m_ox + lr.right() * m_scale, m_oy + lr.bottom() * m_scale + 6));
+            painter->setPen(QPen(Qt::black, 2));
+            painter->setBrush(Qt::white);
+            painter->drawRoundedRect(c.second, 8, 8);
+            // small arrow, then the label
+            const QPointF a(c.second.left() + 14, c.second.center().y());
+            painter->drawLine(a + QPointF(-4, 6), a + QPointF(6, -4));
+            painter->drawLine(a + QPointF(0, -4), a + QPointF(6, -4));
+            painter->drawLine(a + QPointF(6, 2), a + QPointF(6, -4));
+            painter->drawText(c.second.adjusted(28, 0, -8, 0), Qt::AlignVCenter | Qt::AlignLeft,
+                              l.value(QStringLiteral("label")).toString());
+        }
+    }
+}
+
+QRectF PageCanvas::handleRect() const {
+    if (!m_backend || !m_backend->hasSelection() || !m_backend->editor()) return QRectF();
+    RectF b = m_backend->editor()->selection_bounds(m_backend->selection());
+    return QRectF(m_ox + b.x1 * m_scale + 6 - 22, m_oy + b.y1 * m_scale + 6 - 22, 44, 44);
+}
+
+QVector<QPair<int, QRectF>> PageCanvas::chipRects() const {
+    QVector<QPair<int, QRectF>> out;
+    if (!m_backend) return out;
+    const QVariantList links = m_backend->links();
+    QFont f;
+    f.setPixelSize(24);
+    const QFontMetricsF fm(f);
+    for (int i = 0; i < links.size(); i++) {
+        const QVariantMap l = links[i].toMap();
+        const QRectF lr = l.value(QStringLiteral("rect")).toRectF();
+        const qreal w = std::min<qreal>(width() * 0.6, fm.horizontalAdvance(l.value(QStringLiteral("label")).toString()) + 40);
+        qreal x = m_ox + lr.right() * m_scale + 12;
+        if (x + w > width() - 4) x = std::max<qreal>(4, m_ox + lr.left() * m_scale - w - 12);
+        qreal y = std::clamp<qreal>(m_oy + lr.top() * m_scale, 4, std::max<qreal>(4, height() - 48));
+        QRectF r(x, y, w, 44);
+        // several links on the same strokes: stack the chips
+        for (bool moved = true; moved;) {
+            moved = false;
+            for (const auto &o : out)
+                if (o.second.intersects(r)) { r.moveTop(o.second.bottom() + 8); moved = true; }
+        }
+        out.push_back({i, r});
+    }
+    return out;
+}
+
+int PageCanvas::chipAt(QPointF p) const {
+    for (const auto &c : chipRects())
+        if (c.second.adjusted(-8, -8, 8, 8).contains(p)) return c.first;
+    return -1;
 }
 
 void PageCanvas::liveSegment(float ax, float ay, float bx, float by, float widthPage) {
@@ -217,6 +310,12 @@ void PageCanvas::begin(QPointF itemPos, float pressure) {
     } else if (mode == QLatin1String("lasso")) {
         if (m_backend->hasSelection()) {
             RectF b = m_backend->editor()->selection_bounds(m_backend->selection());
+            if (handleRect().adjusted(-10, -10, 10, 10).contains(itemPos)) {
+                m_phase = Phase::Scaling;
+                m_scaleFrom = b;
+                m_moveStart = m_moveLast = pp;
+                return;
+            }
             if (pp.x() >= b.x0 - 20 && pp.x() <= b.x1 + 20 && pp.y() >= b.y0 - 20 && pp.y() <= b.y1 + 20) {
                 m_phase = Phase::Moving;
                 m_moveStart = m_moveLast = pp;
@@ -264,6 +363,7 @@ void PageCanvas::move(QPointF itemPos, float pressure) {
         break;
     }
     case Phase::Moving:
+    case Phase::Scaling:
         m_moveLast = pp;
         break;
     case Phase::Idle:
@@ -316,8 +416,19 @@ void PageCanvas::end() {
     case Phase::Moving: {
         float dx = (float)(m_moveLast.x() - m_moveStart.x()), dy = (float)(m_moveLast.y() - m_moveStart.y());
         if (std::fabs(dx) + std::fabs(dy) > 2) {
-            ed->transform_selection(m_backend->selection(), Affine::translate(dx, dy));
-            m_backend->edited();
+            m_backend->transformSelection(Affine::translate(dx, dy));
+        }
+        break;
+    }
+    case Phase::Scaling: {
+        // uniform scale about the top-left corner; the handle follows the pen
+        const RectF &b = m_scaleFrom;
+        const float span = std::max(1.0f, (b.x1 - b.x0) + (b.y1 - b.y0));
+        const float now = (float)(m_moveLast.x() - b.x0) + (float)(m_moveLast.y() - b.y0);
+        const float f = std::clamp(now / span, 0.1f, 10.0f);
+        if (std::fabs(f - 1) > 0.01f) {
+            m_backend->transformSelection(Affine::scale(f, b.x0, b.y0));
+            update();
         }
         break;
     }
@@ -571,6 +682,30 @@ void PageCanvas::previewGesture(float ratio, QPointF midS, QPointF midC) {
 
 void PageCanvas::touchEvent(QTouchEvent *e) {
     e->accept();
+    // a single touch (finger or pen) on a link chip opens the planner on release
+    if (e->type() == QEvent::TouchBegin && e->points().size() == 1 && m_phase == Phase::Idle) {
+        m_chipTap = chipAt(e->points().first().position());
+        m_chipPos = e->points().first().position();
+        m_chipClock.start();
+    }
+    if (m_chipTap >= 0) {
+        if (e->points().size() > 1) m_chipTap = -1;
+        else if (e->type() == QEvent::TouchEnd) {
+            const int i = m_chipTap;
+            m_chipTap = -1;
+            const QPointF p = e->points().first().position();
+            if (chipAt(p) == i && m_chipClock.elapsed() < 800 && std::hypot(p.x() - m_chipPos.x(), p.y() - m_chipPos.y()) < 30) {
+                qInfo() << "open link" << i;
+                m_backend->openLink(i);
+            }
+            return;
+        } else if (e->type() == QEvent::TouchCancel) {
+            m_chipTap = -1;
+            return;
+        } else {
+            return;
+        }
+    }
     if (handleGesture(e)) {
         if (e->type() == QEvent::TouchEnd || e->type() == QEvent::TouchCancel) {
             m_trackId = -1;
@@ -635,6 +770,19 @@ void PageCanvas::cancelStroke() {
     if (m_pendingSave || !m_pendingRect.empty()) m_settle.start();
 }
 
-void PageCanvas::mousePressEvent(QMouseEvent *e) { begin(e->position(), 0.7f); }
-void PageCanvas::mouseMoveEvent(QMouseEvent *e) { move(e->position(), 0.7f); }
-void PageCanvas::mouseReleaseEvent(QMouseEvent *e) { move(e->position(), 0.7f); end(); }
+void PageCanvas::mousePressEvent(QMouseEvent *e) {
+    m_chipTap = chipAt(e->position());
+    if (m_chipTap < 0) begin(e->position(), 0.7f);
+}
+void PageCanvas::mouseMoveEvent(QMouseEvent *e) {
+    if (m_chipTap < 0) move(e->position(), 0.7f);
+}
+void PageCanvas::mouseReleaseEvent(QMouseEvent *e) {
+    if (m_chipTap >= 0) {
+        if (chipAt(e->position()) == m_chipTap) m_backend->openLink(m_chipTap);
+        m_chipTap = -1;
+        return;
+    }
+    move(e->position(), 0.7f);
+    end();
+}
