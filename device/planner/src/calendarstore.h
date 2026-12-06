@@ -41,6 +41,9 @@ public:
     // Number of events per day for a range of days, starting at the date of `from`.
     Q_INVOKABLE QVariantList countsPerDay(const QDateTime &from, int days) const;
     Q_INVOKABLE void refresh();
+    // Reread cache files the planner updated; periodic refresh on/off.
+    Q_INVOKABLE void reloadIfChanged();
+    void setAutoRefresh(bool on) { on ? m_timer.start() : m_timer.stop(); }
 
 signals:
     void changed();

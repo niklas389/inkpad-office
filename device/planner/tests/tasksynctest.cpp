@@ -119,6 +119,21 @@ int main(int argc, char **argv)
         TaskStore s(dir + "/../offline");
         check(s.pendingCount() == 1, "offline queue survives restart");
     }
+    {
+        // Planner and launcher share cache/tasks.json: a change made by one store
+        // must not be overwritten by the other.
+        TaskStore planner(dir + "/../offline"), launcher(dir + "/../offline");
+        const QString listId = planner.lists().value(0).toMap().value("id").toString();
+        const QString a = launcher.add(listId, "Added on home screen", QDate());
+        const QString b = planner.add(listId, "Added in planner", QDate());
+        check(!a.isEmpty() && !b.isEmpty(), "shared file: both stores add a task");
+        launcher.setCompleted(b, true);
+        TaskStore fresh(dir + "/../offline");
+        const QVariantList all = fresh.tasksOf(listId, true);
+        check(byTitle(all, "Added on home screen").value("id").isValid()
+              && byTitle(all, "Added in planner").value("completed").toBool(),
+              "shared file: changes from both stores kept");
+    }
     std::printf("%d failure(s)\n", failures);
     return failures ? 1 : 0;
 }

@@ -63,6 +63,24 @@ void CalendarStore::setStatus(const QString &s)
     emit changed();
 }
 
+void CalendarStore::reloadIfChanged()
+{
+    if (m_busy)
+        return;
+    bool any = false;
+    for (Source &s : m_sources) {
+        const QFileInfo fi(s.cacheFile);
+        if (fi.exists() && (!s.loaded || fi.lastModified() > s.fetchedAt)) {
+            loadCache(s);
+            any = true;
+        }
+    }
+    if (any) {
+        rebuild();
+        emit changed();
+    }
+}
+
 void CalendarStore::loadCache(Source &s)
 {
     QFile f(s.cacheFile);
@@ -154,6 +172,7 @@ void CalendarStore::refresh()
                     out.write(body);
                     out.commit();
                 }
+                s.fetchedAt = QFileInfo(s.cacheFile).lastModified(); // see reloadIfChanged
             }
             if (--m_pending == 0)
                 finishRefresh();

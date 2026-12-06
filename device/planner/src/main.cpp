@@ -93,13 +93,22 @@ int main(int argc, char *argv[])
         QStringLiteral("dayStartHour"), cfg.value(QStringLiteral("ui/day_start_hour"), 7).toInt());
     engine.rootContext()->setContextProperty(
         QStringLiteral("dayEndHour"), cfg.value(QStringLiteral("ui/day_end_hour"), 22).toInt());
-    engine.rootContext()->setContextProperty(
-        QStringLiteral("startView"), qEnvironmentVariable("PLANNER_VIEW", QStringLiteral("week")));
+    // Start view and date: "--view day|week|month|tasks" and "--date YYYY-MM-DD" (used by
+    // the launcher's widgets), else PLANNER_VIEW / PLANNER_DATE, else week view of today.
+    QString startView = qEnvironmentVariable("PLANNER_VIEW", QStringLiteral("week"));
+    QString startDateText = qEnvironmentVariable("PLANNER_DATE");
+    const QStringList args = app.arguments();
+    for (int i = 1; i + 1 < args.size(); ++i) {
+        if (args[i] == QLatin1String("--view"))
+            startView = args[++i];
+        else if (args[i] == QLatin1String("--date"))
+            startDateText = args[++i];
+    }
+    const QDate startDay = QDate::fromString(startDateText, Qt::ISODate);
+    engine.rootContext()->setContextProperty(QStringLiteral("startView"), startView);
     engine.rootContext()->setContextProperty(
         QStringLiteral("startDate"),
-        qEnvironmentVariableIsSet("PLANNER_DATE")
-            ? QDateTime(QDate::fromString(qEnvironmentVariable("PLANNER_DATE"), Qt::ISODate), QTime(12, 0))
-            : QDateTime::currentDateTime());
+        startDay.isValid() ? QDateTime(startDay, QTime(12, 0)) : QDateTime::currentDateTime());
     QObject::connect(&engine, &QQmlApplicationEngine::warnings, [](const QList<QQmlError> &w) {
         for (const auto &e : w)
             qWarning().noquote() << "qml:" << e.toString();
@@ -137,6 +146,14 @@ int main(int argc, char *argv[])
         QTimer::singleShot(0, &calendar, &CalendarStore::refresh);
         QTimer::singleShot(0, &tasks, &TaskStore::sync);
     }
+
+    // The launcher shares the caches: reread them when the planner comes to the front.
+    QObject::connect(&app, &QGuiApplication::applicationStateChanged, [&](Qt::ApplicationState st) {
+        if (st == Qt::ApplicationActive) {
+            tasks.reloadIfChanged();
+            calendar.reloadIfChanged();
+        }
+    });
 
     const int rc = app.exec();
     qInfo() << "---- planner exit" << rc;
