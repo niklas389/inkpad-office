@@ -280,16 +280,17 @@ void PageCanvas::end() {
 // Touch handling. Qt reports pen, fingers and palm alike as touch points
 // without pressure, so each point is matched to the InkView touch slot at the
 // same screen position, which says pen (devtype 2) or finger (1).
-// Before the first pen stroke, fingers draw. After it, a new touch is held
-// back until it is known to be the pen; finger/palm touches are dropped, and
-// a pen that lands while a palm rests on the screen is followed instead.
+// On the device only the pen draws: a new touch is held back until it is
+// known to be the pen; finger/palm touches are dropped (a palm cannot be told
+// apart from a finger), and a pen that lands while a palm rests on the screen
+// is followed instead. Without InkView (emulator) all touches draw.
 void PageCanvas::startTouch(const QEventPoint &pt) {
     m_trackId = pt.id();
     m_touchPen = PenInfo();
     m_typeKnown = false;
     m_ignoreTouch = false;
     m_held.clear();
-    m_buffering = m_penSeen && inkbridge::available();
+    m_buffering = inkbridge::available();
     if (m_backend) qInfo() << "touch begin" << m_backend->mode() << pt.position() << (m_buffering ? "held" : "");
     classify(pt);
     if (m_ignoreTouch) return;
@@ -319,7 +320,7 @@ void PageCanvas::classify(const QEventPoint &pt) {
             }
             m_held.clear();
         }
-    } else if (m_penSeen) {
+    } else {
         qInfo() << "touch rejected: devtype" << info.devtype << "slot" << info.slot;
         if (!m_buffering) cancelStroke();
         m_buffering = false;
