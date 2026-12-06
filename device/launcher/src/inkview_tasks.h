@@ -13,6 +13,6 @@ int FindTaskByAppName(const char *appname);   // -1 if not running
 int SetActiveTask(int task, int subtask);
 int PanelHeight(void);
 int GetCurrentTask(void);                    // this process' task id
-int GetActiveTask(int *subtask);            // task in front (subtask may be NULL)                      // height of the system status bar
+void GetActiveTask(int *task, int *subtask); // task in front; either pointer may be NULL                      // height of the system status bar
 }
 #endif

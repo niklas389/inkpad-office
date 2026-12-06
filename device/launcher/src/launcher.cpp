@@ -246,8 +246,17 @@ void Launcher::refreshReading()
         QString title = luaString(meta, QStringLiteral("title"));
         if (title.isEmpty())
             title = fi.completeBaseName();
+        double percent = luaNumber(meta, QStringLiteral("percent_finished"));
+        if (percent < 0) {   // fallback: last page / page count
+            const double page = luaNumber(meta, QStringLiteral("last_page"));
+            double pages = luaNumber(meta, QStringLiteral("doc_pages"));
+            if (pages <= 0)
+                pages = luaNumber(meta, QStringLiteral("pages"));
+            if (page > 0 && pages > 0)
+                percent = qBound(0.0, page / pages, 1.0);
+        }
         r = {{"path", book}, {"title", title}, {"author", luaString(meta, QStringLiteral("authors"))},
-             {"percent", luaNumber(meta, QStringLiteral("percent_finished"))}};
+             {"percent", percent}};
     }
     if (r != m_reading) {
         m_reading = r;

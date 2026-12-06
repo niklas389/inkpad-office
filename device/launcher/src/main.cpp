@@ -18,6 +18,7 @@
 #include <QScreen>
 #include <QTimer>
 
+#include <csignal>
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -41,6 +42,18 @@ static void logHandler(QtMsgType type, const QMessageLogContext &ctx, const QStr
         (QDateTime::currentDateTime().toString(Qt::ISODateWithMs) + ' ' + msg + '\n').toUtf8();
     ssize_t r = write(STDERR_FILENO, line.constData(), line.size());
     (void)r;
+}
+
+// Log fatal signals before dying (async-signal-safe: write only), then re-raise.
+static void fatalSignal(int sig)
+{
+    char msg[] = "!!!! launcher: fatal signal   \n";
+    msg[sizeof msg - 4] = char('0' + sig / 10);
+    msg[sizeof msg - 3] = char('0' + sig % 10);
+    ssize_t r = write(STDERR_FILENO, msg, sizeof msg - 1);
+    (void)r;
+    signal(sig, SIG_DFL);
+    raise(sig);
 }
 
 // Hand over to the stock home screen with the original arguments. Never returns on success.
@@ -130,7 +143,8 @@ int main(int argc, char *argv[])
     auto *taskPoll = new QTimer(&app);
     QObject::connect(taskPoll, &QTimer::timeout, [] {
         static int last = -2;
-        const int active = GetActiveTask(nullptr);
+        int active = -1, sub = -1;
+        GetActiveTask(&active, &sub);
         if (active != last) {
             qInfo() << "active task" << active << "own task" << GetCurrentTask();
             last = active;
@@ -182,6 +196,10 @@ int main(int argc, char *argv[])
                              launcher.refreshReading();
                          }
                      });
+
+    // Installed after the platform plugin, which sets its own handlers during start-up.
+    for (int sig : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT})
+        signal(sig, fatalSignal);
 
     // Up for 30 s: not a crash loop.
     QTimer::singleShot(30000, &app, [startsFile] { QFile::remove(startsFile); });
