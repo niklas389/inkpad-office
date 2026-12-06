@@ -1,0 +1,159 @@
+// InkPad launcher: replaces the stock home screen. monitor.app starts it from
+// /mnt/ext1/system/bin/bookshelf.app (see docs/home-screen.md). Start-up sequence as
+// in docs/phase0.md.
+
+#include "launcher.h"
+
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QMutex>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickWindow>
+#include <QScreen>
+#include <QTimer>
+
+#include <fcntl.h>
+#include <unistd.h>
+
+static const char kStockHome[] = "/ebrmain/bin/bookshelf.app";
+
+static QtMessageHandler g_platformHandler = nullptr;
+static QMutex g_logMutex;
+
+static void logHandler(QtMsgType type, const QMessageLogContext &ctx, const QString &msg)
+{
+    static thread_local bool inPlatform = false;
+    if (inPlatform)
+        return;
+    if (g_platformHandler) {
+        inPlatform = true;
+        g_platformHandler(type, ctx, msg);
+        inPlatform = false;
+    }
+    QMutexLocker lock(&g_logMutex);
+    const QByteArray line =
+        (QDateTime::currentDateTime().toString(Qt::ISODateWithMs) + ' ' + msg + '\n').toUtf8();
+    ssize_t r = write(STDERR_FILENO, line.constData(), line.size());
+    (void)r;
+}
+
+// Hand over to the stock home screen with the original arguments. Never returns on success.
+[[noreturn]] static void execStock(char *argv[], const char *why)
+{
+    qWarning() << "handing over to stock home screen:" << why;
+    if (access(kStockHome, X_OK) == 0) {
+        argv[0] = const_cast<char *>(kStockHome);
+        execv(kStockHome, argv);
+    }
+    qCritical() << "exec of stock home screen failed";
+    _exit(1);
+}
+
+// Crash-loop guard: returns true if the launcher started 3 times within 2 minutes
+// without staying up for 30 s. The start list is cleared after 30 s of running.
+static bool tooManyStarts(const QString &file)
+{
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    QList<qint64> starts;
+    QFile f(file);
+    if (f.open(QIODevice::ReadOnly)) {
+        for (const QByteArray &l : f.readAll().split('\n'))
+            if (const qint64 t = l.trimmed().toLongLong(); t > now - 120 && t <= now)
+                starts << t;
+        f.close();
+    }
+    const bool loop = starts.size() >= 3;
+    starts << now;
+    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        for (qint64 t : starts)
+            f.write(QByteArray::number(t) + '\n');
+    return loop;
+}
+
+int main(int argc, char *argv[])
+{
+    // LAUNCHER_ROOT: prefix for all device paths (tests on a PC with a copy of /mnt/ext1).
+    const QString root = qEnvironmentVariable("LAUNCHER_ROOT");
+    const QString dataDir = root + QStringLiteral("/mnt/ext1/system/inkpad-launcher");
+    QDir().mkpath(dataDir);
+
+    const QString logPath = dataDir + QStringLiteral("/launcher.log");
+    const bool truncate = QFileInfo(logPath).size() > 512 * 1024;
+    const int fd = open(logPath.toLocal8Bit().constData(),
+                        O_WRONLY | O_CREAT | (truncate ? O_TRUNC : O_APPEND), 0644);
+    if (fd >= 0) {
+        dup2(fd, STDOUT_FILENO);
+        dup2(fd, STDERR_FILENO);
+        close(fd);
+    }
+    qInstallMessageHandler(logHandler);
+
+    QStringList args;
+    for (int i = 1; i < argc; ++i)
+        args << QString::fromLocal8Bit(argv[i]);
+    qInfo() << "---- launcher start, pid" << getpid() << "ppid" << getppid() << "uid" << getuid()
+            << "args" << args;   // monitor passes -i at boot; unknown arguments are ignored
+
+    if (QFileInfo::exists(dataDir + QStringLiteral("/disable")))
+        execStock(argv, "disable file present");
+    const QString startsFile = dataDir + QStringLiteral("/starts");
+    if (tooManyStarts(startsFile))
+        execStock(argv, "3 starts within 2 minutes");
+
+    if (!qEnvironmentVariableIsSet("QT_QPA_PLATFORM"))
+        qputenv("QT_QPA_PLATFORM", "pocketbook2");
+    qputenv("QSG_RENDER_LOOP", "threaded");
+    QCoreApplication::setSetuidAllowed(true);
+    QCoreApplication::addLibraryPath(QStringLiteral("/ebrmain/plugins"));
+    QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+
+    QGuiApplication app(argc, argv);
+    g_platformHandler = qInstallMessageHandler(logHandler);
+    qInfo() << "platform" << QGuiApplication::platformName();
+
+    Launcher launcher(QStringLiteral("/mnt/ext1/system/config/inkpad-launcher.json"), root);
+
+    QQmlApplicationEngine engine;
+    engine.addImportPath(QStringLiteral("/ebrmain/qml"));
+    const bool offscreen = QGuiApplication::platformName() == QLatin1String("offscreen");
+    const QSize screen = offscreen ? QSize(1404, 1872) : app.primaryScreen()->size();
+    engine.rootContext()->setContextProperty(QStringLiteral("windowWidth"), screen.width());
+    engine.rootContext()->setContextProperty(QStringLiteral("windowHeight"), screen.height());
+    engine.rootContext()->setContextProperty(QStringLiteral("launcher"), &launcher);
+    QObject::connect(&engine, &QQmlApplicationEngine::warnings, [](const QList<QQmlError> &w) {
+        for (const auto &e : w)
+            qWarning().noquote() << "qml:" << e.toString();
+    });
+    engine.load(QUrl(QStringLiteral("qrc:/launcher/Main.qml")));
+    if (engine.rootObjects().isEmpty())
+        execStock(argv, "QML failed to load");
+
+    // Back in front (Home key, an app closed): re-read KOReader's last book and the config.
+    QObject::connect(&app, &QGuiApplication::applicationStateChanged, &launcher,
+                     [&launcher](Qt::ApplicationState s) {
+                         qInfo() << "application state" << int(s);
+                         if (s == Qt::ApplicationActive) {
+                             launcher.reload();
+                             launcher.refreshReading();
+                         }
+                     });
+
+    // Up for 30 s: not a crash loop.
+    QTimer::singleShot(30000, &app, [startsFile] { QFile::remove(startsFile); });
+
+    if (qEnvironmentVariableIsSet("LAUNCHER_SCREENSHOT")) {
+        auto *win = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QTimer::singleShot(1500, &app, [win] {
+            win->grabWindow().save(qEnvironmentVariable("LAUNCHER_SCREENSHOT"));
+            QCoreApplication::quit();
+        });
+    }
+
+    const int rc = app.exec();
+    qInfo() << "---- launcher exit" << rc;
+    return rc;
+}

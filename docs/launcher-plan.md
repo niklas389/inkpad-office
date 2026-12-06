@@ -1,6 +1,6 @@
-# Launcher plan (draft, rev 1)
+# Launcher plan (rev 2)
 
-Replaces the stock home screen through `/mnt/ext1/system/bin/bookshelf.app` (see `home-screen.md`). Status: plan only, awaiting answers to section 6.
+Replaces the stock home screen through `/mnt/ext1/system/bin/bookshelf.app` (see `home-screen.md`). Status: answers received 2026-12-06; M1 in progress (`device/launcher`).
 
 ## 1. Verified on device (2026-12-06, firmware 6.11.1437)
 
@@ -53,9 +53,15 @@ Install for every milestone: copy `bookshelf.app` (and its folder) to `system/bi
 | Low-memory killer ends the launcher | Restarted by monitor; keep the launcher small; widgets load lazily |
 | Firmware update removes the override | Check after every OTA; stock home returns, nothing breaks |
 
-## 6. Open questions
+## 6. Decisions (user, 2026-12-06)
 
-1. Widgets: show only, or also act (tick off a task, open a day in the planner)?
-2. Calendar widget range: today only, today and tomorrow, or the next 7 days?
-3. Grid editing: is a JSON file enough at first (M2), with on-device editing later (M4)?
-4. Should a "continue reading" tile for KOReader's last book be on the main screen? (KOReader's history file is readable.)
+1. Widgets are interactive: tick off tasks, tap a calendar item to open it in the planner, refresh buttons.
+2. Calendar range is configurable: today, today and tomorrow, or the next 7 days.
+3. Grid layout from a config file now; on-device editing later (M4).
+4. "Continue reading" tile for KOReader's last book in M1. Deeper KOReader integration must stay possible (keep KOReader access in one module).
+
+## 7. M1 technical choices
+
+- Starting apps: `OpenBook(path, params, 0)` for apps, as the stock home screen starts Settings; `NewTask(path, argv, appname, title, NULL, 0)` with `argv = {path, book, NULL}` for KOReader with a book. Before starting, `FindTaskByAppName` + `SetActiveTask` switch to an already running instance. Signatures checked against the stock home screen's call sites (Strong); `argv[0]` convention not verified (Guess), M1 logs the result.
+- Continue reading: `lastfile` from `koreader/settings.reader.lua`, progress from the book's sidecar (`<book>.sdr/metadata.<ext>.lua`, `percent_finished`).
+- Safety: if `system/inkpad-launcher/disable` exists, or the launcher started 3 times within 2 minutes without running 30 s, it hands over to the stock home screen (`exec /ebrmain/bin/bookshelf.app`). QML load failure does the same.

@@ -1,0 +1,16 @@
+{
+    "_comment": "Copy to system/config/inkpad-launcher.json. Every key is optional. IDs: koreader, planner, apps (All apps page), pb.settings, pb.library, pb.browser, pb.gallery, pb.calendar, pb.notes, pb.dictionary, pb.calc, pb.music, pb.audiobooks, pb.chess, pb.sudoku, user.<name> for every <name>.app in applications/, and your own entries under apps.",
+    "dock": ["koreader", "planner", "pb.settings", "apps"],
+    "grid": {
+        "columns": 4,
+        "apps": ["pb.library", "pb.browser", "pb.gallery", "pb.dictionary"]
+    },
+    "widgets": {
+        "continue_reading": true,
+        "calendar_days": 1
+    },
+    "hidden": ["pb.chess", "pb.sudoku"],
+    "apps": {
+        "my.app": { "title": "My app", "path": "/mnt/ext1/applications/my_app.app", "args": [] }
+    }
+}

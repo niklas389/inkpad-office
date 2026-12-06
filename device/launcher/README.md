@@ -1,0 +1,41 @@
+# InkPad launcher (milestone 1)
+
+Replaces the stock home screen. `monitor.app` starts `system/bin/bookshelf.app` from the device drive instead of the stock home screen (see `docs/home-screen.md`). Plan: `docs/launcher-plan.md`.
+
+M1 content: bottom dock, app grid, "All apps" page, KOReader "continue reading" tile, configuration file. The calendar and task widgets are a placeholder until milestone 3.
+
+## Install
+
+1. Connect USB. Copy the `system` folder from the zip onto the root of the device drive and merge it. This replaces the earlier test file `system/bin/bookshelf.app`. The old `system/bin/home-override.log` can be deleted.
+2. Optional: rename `system/config/inkpad-launcher.json.example` to `inkpad-launcher.json` and edit it. Without it, defaults are used.
+3. Eject and reboot.
+
+## Undo
+
+- Temporary: create an empty file `system/inkpad-launcher/disable` and reboot. The stock home screen is used until the file is deleted.
+- Permanent: delete `system/bin/bookshelf.app`.
+- Automatic: if the launcher starts 3 times within 2 minutes without running for 30 s, it hands over to the stock home screen.
+
+## Device test for M1
+
+1. After reboot the new home screen appears.
+2. Dock: KOReader starts. Press Home: the launcher comes back and "Continue reading" shows the book you had open.
+3. Tap "Continue reading": KOReader should open that book directly.
+4. Settings and Library (grid) start; Home returns to the launcher each time.
+5. "All apps" lists your apps from `applications/` and the PocketBook apps; tapping one starts it.
+6. Leave the launcher open for a few minutes: the clock updates; note any flashing or ghosting.
+7. Send `system/inkpad-launcher/launcher.log`.
+
+## Build
+
+```sh
+make DEVICE_ROOT=<extracted rootfs> QT_HOST=~/qt/6.10.3/gcc_64        # device binary
+make host QT_HOST=~/qt/6.10.3/gcc_64                                  # PC build
+make dist DEVICE_ROOT=<extracted rootfs> QT_HOST=~/qt/6.10.3/gcc_64   # zip for the device drive
+```
+
+Screenshot on a PC, with a copy of the device folders under `<root>`:
+
+```sh
+LAUNCHER_ROOT=<root> QT_QPA_PLATFORM=offscreen LAUNCHER_SCREENSHOT=home.png ./build/host/inkpad-launcher
+```

@@ -1,0 +1,283 @@
+#include "launcher.h"
+#include "inkview_tasks.h"
+
+#include <QDebug>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QRegularExpression>
+
+namespace {
+
+struct Builtin { const char *id, *title, *path; };
+
+// Stock apps (paths from /ebrmain/config/desktop/apps_db.json, firmware 6.11).
+const Builtin kBuiltins[] = {
+    {"koreader",       "KOReader",   "/mnt/ext1/applications/koreader.app"},
+    {"planner",        "Planner",    "/mnt/ext1/applications/inkpad-planner.app"},
+    {"pb.settings",    "Settings",   "/ebrmain/bin/settings.app"},
+    {"pb.library",     "Library",    "/ebrmain/bin/explorer.app"},
+    {"pb.browser",     "Browser",    "/ebrmain/bin/webbrowser.sh"},
+    {"pb.gallery",     "Gallery",    "/ebrmain/bin/mediaexplorer.app"},
+    {"pb.calendar",    "PB Calendar","/ebrmain/bin/calendar.app"},
+    {"pb.notes",       "PB Notes",   "/ebrmain/bin/notes.app"},
+    {"pb.dictionary",  "Dictionary", "/ebrmain/bin/Dictionary.app"},
+    {"pb.calc",        "Calculator", "/ebrmain/bin/calc.app"},
+    {"pb.music",       "Music",      "/ebrmain/bin/music_player.app"},
+    {"pb.audiobooks",  "Audiobooks", "/ebrmain/bin/audio_books.app"},
+    {"pb.chess",       "Chess",      "/ebrmain/bin/chess.app"},
+    {"pb.sudoku",      "Sudoku",     "/ebrmain/bin/sudoku.app"},
+};
+
+const QStringList kDefaultDock = {"koreader", "planner", "pb.settings", "apps"};
+const QStringList kDefaultGrid = {"pb.library", "pb.browser", "pb.gallery", "pb.dictionary"};
+
+QString luaString(const QString &text, const QString &key)
+{
+    const QRegularExpression re(QStringLiteral("\\[\"%1\"\\]\\s*=\\s*\"((?:[^\"\\\\]|\\\\.)*)\"")
+                                    .arg(QRegularExpression::escape(key)));
+    const auto m = re.match(text);
+    if (!m.hasMatch())
+        return {};
+    QString v = m.captured(1);
+    v.replace(QStringLiteral("\\\""), QStringLiteral("\""));
+    v.replace(QStringLiteral("\\n"), QStringLiteral("\n"));
+    v.replace(QStringLiteral("\\\\"), QStringLiteral("\\"));
+    return v;
+}
+
+double luaNumber(const QString &text, const QString &key)
+{
+    const QRegularExpression re(QStringLiteral("\\[\"%1\"\\]\\s*=\\s*([0-9.eE+-]+)")
+                                    .arg(QRegularExpression::escape(key)));
+    const auto m = re.match(text);
+    return m.hasMatch() ? m.captured(1).toDouble() : -1.0;
+}
+
+QString readText(const QString &path)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    return QString::fromUtf8(f.read(4 * 1024 * 1024));
+}
+
+QStringList toStringList(const QJsonValue &v, const QStringList &fallback)
+{
+    if (!v.isArray())
+        return fallback;
+    QStringList out;
+    for (const auto &e : v.toArray())
+        if (e.isString())
+            out << e.toString();
+    return out;
+}
+
+} // namespace
+
+Launcher::Launcher(QString configPath, QString root, QObject *parent)
+    : QObject(parent), m_configPath(std::move(configPath)), m_root(std::move(root))
+{
+    reload();
+    refreshReading();
+}
+
+void Launcher::discoverApps()
+{
+    m_apps.clear();
+    for (const auto &b : kBuiltins)
+        m_apps.insert(b.id, {{"id", b.id}, {"title", b.title}, {"path", b.path}});
+
+    // Every executable entry in /mnt/ext1/applications (files and symlinks; KOReader's
+    // folder is skipped because its launcher is koreader.app).
+    const QDir dir(dev(QStringLiteral("/mnt/ext1/applications")));
+    for (const QFileInfo &fi : dir.entryInfoList(QDir::Files, QDir::Name | QDir::IgnoreCase)) {
+        if (!fi.fileName().endsWith(QLatin1String(".app")))
+            continue;
+        const QString path = QStringLiteral("/mnt/ext1/applications/") + fi.fileName();
+        bool known = false;
+        for (const auto &a : std::as_const(m_apps))
+            known |= a.value("path").toString() == path;
+        if (known)
+            continue;
+        const QString id = QStringLiteral("user.") + fi.completeBaseName();
+        m_apps.insert(id, {{"id", id}, {"title", fi.completeBaseName()}, {"path", path}});
+    }
+    m_apps.insert("apps", {{"id", "apps"}, {"title", "All apps"}, {"special", true}});
+}
+
+void Launcher::reload()
+{
+    discoverApps();
+
+    QJsonObject cfg;
+    QFile f(dev(m_configPath));
+    if (f.open(QIODevice::ReadOnly)) {
+        QJsonParseError err;
+        const auto doc = QJsonDocument::fromJson(f.readAll(), &err);
+        if (doc.isObject())
+            cfg = doc.object();
+        else
+            qWarning() << "config" << m_configPath << "invalid:" << err.errorString() << "- using defaults";
+    } else {
+        qInfo() << "no config at" << m_configPath << "- using defaults";
+    }
+
+    // Custom app entries: {"id": {"title": "...", "path": "...", "args": ["..."]}}
+    const QJsonObject custom = cfg.value("apps").toObject();
+    for (auto it = custom.begin(); it != custom.end(); ++it) {
+        const QJsonObject o = it.value().toObject();
+        if (o.value("path").toString().isEmpty())
+            continue;
+        QVariantMap e{{"id", it.key()}, {"title", o.value("title").toString(it.key())},
+                      {"path", o.value("path").toString()}};
+        if (o.contains("args"))
+            e.insert("args", toStringList(o.value("args"), {}));
+        m_apps.insert(it.key(), e);
+    }
+
+    const QJsonObject grid = cfg.value("grid").toObject();
+    m_columns = qBound(2, grid.value("columns").toInt(4), 6);
+    QStringList gridIds = toStringList(grid.value("apps"), {});
+    if (!grid.contains("apps")) {
+        gridIds = kDefaultGrid;
+        for (const auto &a : std::as_const(m_apps))
+            if (a.value("id").toString().startsWith(QLatin1String("user.")))
+                gridIds << a.value("id").toString();
+    }
+    const QStringList dockIds = toStringList(cfg.value("dock"), kDefaultDock);
+
+    const QJsonObject widgets = cfg.value("widgets").toObject();
+    m_showReading = widgets.value("continue_reading").toBool(true);
+    const int days = widgets.value("calendar_days").toInt(1);
+    m_calendarDays = (days == 2 || days == 7) ? days : 1;
+
+    const QStringList hidden = toStringList(cfg.value("hidden"), {});
+
+    auto build = [this](const QStringList &ids) {
+        QVariantList out;
+        for (const QString &id : ids) {
+            const QVariantMap e = appEntry(id);
+            if (!e.isEmpty())
+                out << e;
+        }
+        return out;
+    };
+    m_dock = build(dockIds);
+    m_grid = build(gridIds);
+    QStringList all;
+    for (const auto &a : std::as_const(m_apps))
+        if (!a.value("special").toBool() && !hidden.contains(a.value("id").toString()))
+            all << a.value("id").toString();
+    m_allApps = build(all);
+    std::sort(m_allApps.begin(), m_allApps.end(), [](const QVariant &a, const QVariant &b) {
+        return a.toMap().value("title").toString().compare(b.toMap().value("title").toString(),
+                                                           Qt::CaseInsensitive) < 0;
+    });
+    qInfo() << "apps:" << m_apps.size() << "dock:" << m_dock.size() << "grid:" << m_grid.size();
+    emit changed();
+}
+
+// An entry is shown only if its program exists (apps not installed are skipped).
+QVariantMap Launcher::appEntry(const QString &id) const
+{
+    const QVariantMap e = m_apps.value(id);
+    if (e.isEmpty()) {
+        qWarning() << "unknown app id" << id;
+        return {};
+    }
+    if (!e.value("special").toBool() && !QFileInfo::exists(dev(e.value("path").toString())))
+        return {};
+    return e;
+}
+
+void Launcher::refreshReading()
+{
+    QVariantMap r;
+    const QString settings = readText(dev(QStringLiteral("/mnt/ext1/applications/koreader/settings.reader.lua")));
+    const QString book = luaString(settings, QStringLiteral("lastfile"));
+    if (!book.isEmpty() && QFileInfo::exists(dev(book))) {
+        const QFileInfo fi(book);
+        // Sidecar locations: next to the book (KOReader default) or in koreader/docsettings.
+        const QString name = fi.completeBaseName() + QStringLiteral(".sdr/metadata.")
+                             + fi.suffix().toLower() + QStringLiteral(".lua");
+        const QStringList candidates = {
+            fi.path() + QLatin1Char('/') + name,
+            QStringLiteral("/mnt/ext1/applications/koreader/docsettings") + fi.path() + QLatin1Char('/') + name,
+        };
+        QString meta;
+        for (const QString &c : candidates)
+            if (meta.isEmpty())
+                meta = readText(dev(c));
+        QString title = luaString(meta, QStringLiteral("title"));
+        if (title.isEmpty())
+            title = fi.completeBaseName();
+        r = {{"path", book}, {"title", title}, {"author", luaString(meta, QStringLiteral("authors"))},
+             {"percent", luaNumber(meta, QStringLiteral("percent_finished"))}};
+    }
+    if (r != m_reading) {
+        m_reading = r;
+        qInfo() << "continue reading:" << m_reading.value("path").toString()
+                << m_reading.value("percent").toDouble();
+        emit readingChanged();
+    }
+}
+
+void Launcher::launch(const QString &id)
+{
+    const QVariantMap e = m_apps.value(id);
+    if (e.isEmpty() || e.value("special").toBool())
+        return;
+    startApp(e.value("path").toString(), e.value("args").toStringList(), e.value("title").toString());
+}
+
+void Launcher::openLastBook()
+{
+    const QString book = m_reading.value("path").toString();
+    if (book.isEmpty())
+        return;
+    startApp(QStringLiteral("/mnt/ext1/applications/koreader.app"), {book}, QStringLiteral("KOReader"));
+}
+
+void Launcher::startApp(const QString &path, const QStringList &args, const QString &title)
+{
+    const QByteArray p = path.toLocal8Bit();
+    const QByteArray appname = QFileInfo(path).fileName().toLocal8Bit();
+    qInfo() << "start" << path << args;
+#ifdef INKPAD_DEVICE
+    if (args.isEmpty()) {
+        // Already running: bring it to the front instead of starting a second copy.
+        const int task = FindTaskByAppName(appname.constData());
+        if (task >= 0) {
+            const int rc = SetActiveTask(task, 0);
+            qInfo() << "  SetActiveTask" << task << "->" << rc;
+            setStatus(QStringLiteral("Switched to %1").arg(title));
+            return;
+        }
+        OpenBook(p.constData(), "", 0);
+        qInfo() << "  OpenBook done";
+    } else {
+        QList<QByteArray> store{p};
+        for (const QString &a : args)
+            store << a.toLocal8Bit();
+        QVector<char *> argv;
+        for (QByteArray &b : store)
+            argv << b.data();
+        argv << nullptr;
+        const QByteArray name = title.toLocal8Bit();
+        const int rc = NewTask(p.constData(), argv.data(), appname.constData(), name.constData(), nullptr, 0);
+        qInfo() << "  NewTask ->" << rc;
+    }
+#else
+    Q_UNUSED(appname);
+#endif
+    setStatus(QStringLiteral("Starting %1").arg(title));
+}
+
+void Launcher::setStatus(const QString &s)
+{
+    m_status = s;
+    emit statusChanged();
+}

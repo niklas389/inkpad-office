@@ -1,0 +1,6 @@
+<RCC>
+    <qresource prefix="/launcher">
+        <file alias="Main.qml">qml/Main.qml</file>
+        <file alias="Tile.qml">qml/Tile.qml</file>
+    </qresource>
+</RCC>

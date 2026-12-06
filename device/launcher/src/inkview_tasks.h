@@ -1,0 +1,15 @@
+// InkView task API used by the launcher. Declared here because no SDK header for
+// firmware 6.11 is available. Signatures checked against the stock home screen's
+// (bookshelf.app) call sites, firmware 6.11.1437.
+#pragma once
+
+#ifdef INKPAD_DEVICE
+extern "C" {
+struct ibitmap_s;
+int NewTask(const char *path, char *const args[], const char *appname, const char *name,
+            struct ibitmap_s *icon, unsigned int flags);
+void OpenBook(const char *path, const char *parameters, int flags);
+int FindTaskByAppName(const char *appname);   // -1 if not running
+int SetActiveTask(int task, int subtask);
+}
+#endif
