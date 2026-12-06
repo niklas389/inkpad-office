@@ -66,7 +66,15 @@ Window {
         else if (view === "week") anchor = addDays(anchor, 7 * dir);
         else anchor = new Date(anchor.getFullYear(), anchor.getMonth() + dir, 1);
     }
-    function openDay(d) { anchor = d; view = "day"; }
+    // Taps that close a popup must not also act on the view below it. Pointer
+    // handlers do not stop a tap from reaching items underneath, so views ignore
+    // taps for a short time after a popup closed.
+    property double overlayClosedAt: 0
+    onSelectedChanged: if (selected === null) overlayClosedAt = Date.now()
+    onEditingChanged: if (editing === null) overlayClosedAt = Date.now()
+    function tapBlocked() { return selected !== null || editing !== null || Date.now() - overlayClosedAt < 600; }
+    function openDay(d) { if (tapBlocked()) return; anchor = d; view = "day"; }
+    function showEvent(e) { if (tapBlocked()) return; selected = e; }
 
     readonly property string periodTitle: {
         if (view === "tasks")
@@ -160,7 +168,9 @@ Window {
         anchors.fill: parent
         visible: root.selected !== null
         color: "#80ffffff"
-        TapHandler { onTapped: root.selected = null }
+        // A MouseArea, not a TapHandler: it accepts the tap, so it cannot fall
+        // through to the view below (e.g. open a day after closing the popup).
+        MouseArea { anchors.fill: parent; onClicked: root.selected = null }
         Rectangle {
             anchors.centerIn: parent
             width: parent.width - 160
@@ -182,7 +192,7 @@ Window {
                 Text { width: parent.width; wrapMode: Text.Wrap; font.pixelSize: root.fontSmall
                        visible: text.length > 0; maximumLineCount: 18; elide: Text.ElideRight
                        text: root.selected ? root.selected.description : "" }
-                Btn { text: root.t("Close"); onClicked: root.selected = null }
+                Btn { text: root.t("Close"); onClicked: Qt.callLater(() => root.selected = null) }
             }
         }
     }

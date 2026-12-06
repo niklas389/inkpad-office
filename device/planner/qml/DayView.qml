@@ -78,7 +78,7 @@ Item {
                     Text { width: parent.width; elide: Text.ElideRight; font.pixelSize: root.fontSmall
                            visible: text.length > 0; text: modelData.location }
                 }
-                TapHandler { onTapped: root.selected = modelData }
+                TapHandler { onTapped: root.showEvent(modelData) }
             }
         }
     }

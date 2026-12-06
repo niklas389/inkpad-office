@@ -115,11 +115,14 @@ int main(int argc, char *argv[])
         auto *win = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
         QTimer::singleShot(0, &tasks, &TaskStore::sync);
         QTimer::singleShot(0, &calendar, &CalendarStore::refresh);
-        // PLANNER_TAP=x,y taps once before the screenshot.
-        const QStringList tap = qEnvironmentVariable("PLANNER_TAP").split(QLatin1Char(','));
-        if (tap.size() == 2) {
-            QTimer::singleShot(2000, &app, [win, tap] {
-                const QPointF pt(tap[0].toDouble(), tap[1].toDouble());
+        // PLANNER_TAP=x,y[;x,y...] taps before the screenshot, 400 ms apart.
+        const QStringList taps = qEnvironmentVariable("PLANNER_TAP").split(QLatin1Char(';'), Qt::SkipEmptyParts);
+        for (int i = 0; i < taps.size(); ++i) {
+            const QStringList xy = taps[i].split(QLatin1Char(','));
+            if (xy.size() != 2)
+                continue;
+            const QPointF pt(xy[0].toDouble(), xy[1].toDouble());
+            QTimer::singleShot(1500 + 400 * i, &app, [win, pt] {
                 QMouseEvent press(QEvent::MouseButtonPress, pt, win->mapToGlobal(pt), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
                 QMouseEvent release(QEvent::MouseButtonRelease, pt, win->mapToGlobal(pt), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
                 QCoreApplication::sendEvent(win, &press);

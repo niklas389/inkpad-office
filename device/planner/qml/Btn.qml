@@ -20,5 +20,6 @@ Rectangle {
         font.bold: btn.checked
         color: (btn.checked || tap.pressed) ? "white" : "black"
     }
-    TapHandler { id: tap; onTapped: btn.clicked() }
+    // Ignore the tail of a tap that just closed a popup above this button.
+    TapHandler { id: tap; onTapped: if (Date.now() - root.overlayClosedAt >= 600) btn.clicked() }
 }

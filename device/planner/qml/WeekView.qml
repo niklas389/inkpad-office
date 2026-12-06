@@ -104,7 +104,7 @@ Item {
                     Text { anchors { fill: parent; leftMargin: 8; rightMargin: 4 }
                            verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight
                            color: "white"; font.pixelSize: 24; text: modelData.title }
-                    TapHandler { onTapped: root.selected = modelData }
+                    TapHandler { onTapped: root.showEvent(modelData) }
                 }
             }
         }
@@ -158,7 +158,7 @@ Item {
                         text: "<b>" + root.timeText(modelData.ev.start) + "</b> " + modelData.ev.title
                         textFormat: Text.StyledText
                     }
-                    TapHandler { onTapped: root.selected = modelData.ev }
+                    TapHandler { onTapped: root.showEvent(modelData.ev) }
                 }
             }
         }

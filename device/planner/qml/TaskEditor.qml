@@ -38,7 +38,7 @@ Rectangle {
     }
 
     color: "#80ffffff"
-    TapHandler {} // swallow taps on the dimmed background
+    MouseArea { anchors.fill: parent } // swallow taps on the dimmed background
 
     component Field: Rectangle {
         property alias input: inner

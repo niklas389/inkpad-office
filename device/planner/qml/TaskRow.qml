@@ -23,7 +23,7 @@ Rectangle {
         TapHandler {
             // Generous touch area around the box.
             margin: 28
-            onTapped: tasks.setCompleted(row.task.id, !row.task.completed)
+            onTapped: if (!root.tapBlocked()) tasks.setCompleted(row.task.id, !row.task.completed)
         }
     }
     Column {
@@ -44,6 +44,6 @@ Rectangle {
         }
     }
     TapHandler {
-        onTapped: (ev) => { if (ev.position.x > box.x + box.width + 28) root.editing = row.task; }
+        onTapped: (ev) => { if (!root.tapBlocked() && ev.position.x > box.x + box.width + 28) root.editing = row.task; }
     }
 }

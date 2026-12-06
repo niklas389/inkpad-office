@@ -89,7 +89,7 @@ Item {
                 TapHandler {
                     onTapped: (ev) => {
                         const hit = evCol.childAt(ev.position.x - evCol.x, ev.position.y - evCol.y);
-                        if (hit && hit.ev) root.selected = hit.ev;
+                        if (hit && hit.ev) root.showEvent(hit.ev);
                         else root.openDay(cell.day);
                     }
                 }
