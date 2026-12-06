@@ -62,7 +62,12 @@ private:
     bool m_fastInk = true;
     bool m_ignoreTouch = false;
     bool m_typeKnown = false;    // pen/finger decided for the current touch
-    PenInfo m_touchPen;          // last valid InkView sample of the current touch  // current touch is a palm/finger while pen is in use
+    PenInfo m_touchPen;          // last valid InkView sample of the current touch
+    int m_trackId = -1;          // Qt touch point being followed, -1 if none
+    bool m_buffering = false;    // pen in use, type of this touch not known yet: hold points
+    std::vector<QPointF> m_held; // held item positions while buffering
+    void startTouch(const QEventPoint &pt);
+    void classify(const QEventPoint &pt);
     Phase m_phase = Phase::Idle;
     std::shared_ptr<inkcore::Stroke> m_stroke;
     std::vector<inkcore::PointF> m_path;  // eraser path or lasso polygon (page units)

@@ -277,54 +277,97 @@ void PageCanvas::end() {
     if (m_pendingSave || !m_pendingRect.empty()) m_settle.start();
 }
 
-void PageCanvas::touchEvent(QTouchEvent *e) {
-    e->accept();
-    if (e->points().isEmpty()) return;
-    const QEventPoint &pt = e->points().first();
-    const bool ending = e->type() == QEvent::TouchEnd || e->type() == QEvent::TouchCancel;
-    // InkView's touch container is often empty at touch-down and after lift-off
-    // (it then logs "NO TOUCH INFO"). Keep the last valid sample of this touch
-    // and do not query at lift-off at all.
-    if (e->type() == QEvent::TouchBegin) {
-        m_touchPen = PenInfo();
-        m_typeKnown = false;
-        m_ignoreTouch = false;
-        if (m_backend) qInfo() << "touch begin" << m_backend->mode() << pt.position();
-    }
-    if (!ending) {
-        PenInfo pen = inkbridge::pen();
-        if (pen.valid) m_touchPen = pen;
-    }
-    if (m_touchPen.valid && !m_typeKnown) {
-        m_typeKnown = true;
-        if (m_touchPen.devtype == 2 && !m_penSeen) {
+// Touch handling. Qt reports pen, fingers and palm alike as touch points
+// without pressure, so each point is matched to the InkView touch slot at the
+// same screen position, which says pen (devtype 2) or finger (1).
+// Before the first pen stroke, fingers draw. After it, a new touch is held
+// back until it is known to be the pen; finger/palm touches are dropped, and
+// a pen that lands while a palm rests on the screen is followed instead.
+void PageCanvas::startTouch(const QEventPoint &pt) {
+    m_trackId = pt.id();
+    m_touchPen = PenInfo();
+    m_typeKnown = false;
+    m_ignoreTouch = false;
+    m_held.clear();
+    m_buffering = m_penSeen && inkbridge::available();
+    if (m_backend) qInfo() << "touch begin" << m_backend->mode() << pt.position() << (m_buffering ? "held" : "");
+    classify(pt);
+    if (m_ignoreTouch) return;
+    if (m_buffering) m_held.push_back(pt.position());
+    else begin(pt.position(), m_touchPen.valid && m_touchPen.devtype == 2 ? std::max(0.05f, m_touchPen.pressure) : 0.7f);
+}
+
+void PageCanvas::classify(const QEventPoint &pt) {
+    const QPointF sp = pt.scenePosition();
+    PenInfo info = inkbridge::penAt((float)sp.x(), (float)sp.y());
+    if (!info.valid) return;
+    m_touchPen = info;
+    if (m_typeKnown) return;
+    m_typeKnown = true;
+    if (info.devtype == 2) {
+        if (!m_penSeen) {
             m_penSeen = true;
             emit penSeenChanged();
         }
-        // palm rejection: once a pen has been seen, finger touches do not draw
-        if (m_penSeen && m_touchPen.devtype == 1) {
-            if (e->type() != QEvent::TouchBegin) cancelStroke();
-            m_ignoreTouch = true;
+        if (m_buffering) {
+            // replay what was held back
+            m_buffering = false;
+            float pr = std::max(0.05f, info.pressure);
+            if (!m_held.empty()) {
+                begin(m_held.front(), pr);
+                for (size_t i = 1; i < m_held.size(); i++) move(m_held[i], pr);
+            }
+            m_held.clear();
+        }
+    } else if (m_penSeen) {
+        qInfo() << "touch rejected: devtype" << info.devtype << "slot" << info.slot;
+        if (!m_buffering) cancelStroke();
+        m_buffering = false;
+        m_held.clear();
+        m_ignoreTouch = true;
+    }
+}
+
+void PageCanvas::touchEvent(QTouchEvent *e) {
+    e->accept();
+    for (const QEventPoint &pt : e->points()) {
+        const bool released = pt.state() == QEventPoint::Released || e->type() == QEvent::TouchCancel;
+        if (pt.id() != m_trackId) {
+            // start following a new point if nothing is followed, or if the
+            // followed point is a rejected palm and this one may be the pen
+            if (pt.state() == QEventPoint::Pressed && (m_trackId < 0 || m_ignoreTouch)) startTouch(pt);
+            continue;
+        }
+        if (!released) classify(pt);  // InkView has no data at lift-off
+        if (m_ignoreTouch) {
+            if (released) m_trackId = -1;
+            continue;
+        }
+        float pressure = m_touchPen.valid && m_touchPen.devtype == 2 ? std::max(0.05f, m_touchPen.pressure) : 0.7f;
+        if (m_buffering) {
+            if (!released) m_held.push_back(pt.position());
+            else {
+                qInfo() << "touch dropped: type unknown," << m_held.size() << "points";
+                m_held.clear();
+                m_buffering = false;
+                m_trackId = -1;
+            }
+            continue;
+        }
+        if (released) {
+            if (e->type() != QEvent::TouchCancel) move(pt.position(), pressure);
+            end();
+            m_trackId = -1;
+        } else {
+            move(pt.position(), pressure);
         }
     }
-    float pressure = m_touchPen.valid && m_touchPen.devtype == 2 ? std::max(0.05f, m_touchPen.pressure) : 0.7f;
-    switch (e->type()) {
-    case QEvent::TouchBegin:
-        if (!m_ignoreTouch) begin(pt.position(), pressure);
-        break;
-    case QEvent::TouchUpdate:
-        if (!m_ignoreTouch) move(pt.position(), pressure);
-        break;
-    case QEvent::TouchEnd:
-    case QEvent::TouchCancel:
-        if (!m_ignoreTouch) {
-            move(pt.position(), pressure);
-            end();
-        }
+    if (e->type() == QEvent::TouchEnd || e->type() == QEvent::TouchCancel) {
+        if (m_trackId >= 0 && !m_ignoreTouch && !m_buffering && m_phase != Phase::Idle) end();
+        m_trackId = -1;
         m_ignoreTouch = false;
-        break;
-    default:
-        break;
+        m_buffering = false;
+        m_held.clear();
     }
 }
 

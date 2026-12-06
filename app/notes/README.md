@@ -14,7 +14,7 @@ Log: `inkpad-office/notes.log`.
 - Pen data: Qt's pocketbook2 plugin reports the pen as a finger with pressure 0/1, so pressure and pen-vs-finger are read from InkView's touch history (`GetLastTouchSection`, layout verified with inktest v3).
 - Live ink: drawn straight to the screen with InkView `FillArea` + `DynamicUpdateBW` (the fast path from inktest), bypassing Qt's repaint; segments are filled as round-capped spans. While writing, nothing else touches the screen; about 0.9 s after the pen last lifted (`INKNOTES_SETTLE_MS`), the changed area is repainted through Qt with inkcore's anti-aliased rendering and the notebook is saved.
 - "Fast ink: off" in the bottom bar disables the InkView path (fallback if it misbehaves); then ink appears only after lifting the pen.
-- Palm rejection: after the first pen stroke, finger touches on the page are ignored. InkView often has no touch data at touch-down or lift-off, so the pen/finger decision uses the first valid sample of each touch, and a stroke that turns out to be a finger is discarded.
+- Palm rejection: each Qt touch point is matched to the InkView touch slot at the same screen position (InkView coordinates are screen pixels, verified with inktest), which says pen or finger. Before the first pen stroke, fingers draw. After it, a new touch is held back until it is identified: pen touches are replayed and drawn, finger and palm touches are dropped, and a pen that lands while a palm rests on the screen is followed instead of the palm. The self-test covers the two-point tracking (not the InkView part).
 - Crash reports: on a fatal signal, `notes.log` gets the fault address, PC, LR and code pointers from the stack as `module+offset` (the binary exports its symbols for this).
 
 ## Build

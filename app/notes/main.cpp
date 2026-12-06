@@ -13,6 +13,8 @@
 #include <functional>
 #include <QMouseEvent>
 #include <QQuickItem>
+#include <QPointingDevice>
+#include <QTest>
 #include <csignal>
 #include <cstring>
 #include <dlfcn.h>
@@ -184,6 +186,19 @@ int main(int argc, char *argv[]) {
             stroke({QPointF(150, 1300), QPointF(1250, 1300), QPointF(1250, 1450), QPointF(150, 1450), QPointF(150, 1300)});
             qInfo() << "selftest: selection" << backend.hasSelection();
             stroke({QPointF(400, 1380), QPointF(400, 1500)});  // drag selection down
+            // touch path: a second point (palm) lands while the first draws
+            backend.setMode(QStringLiteral("draw"));
+            static QPointingDevice *touchDev = QTest::createTouchDevice();
+            auto at = [c](QPointF p) { return c->mapToScene(p).toPoint(); };
+            QTest::touchEvent(w, touchDev).press(1, at({300, 300}), w);
+            for (int i = 1; i <= 10; i++) QTest::touchEvent(w, touchDev).move(1, at({300.0 + i * 20, 300}), w);
+            QTest::touchEvent(w, touchDev).stationary(1).press(2, at({900, 900}), w);
+            QTest::touchEvent(w, touchDev).move(1, at({520, 320}), w).move(2, at({905, 905}), w);
+            QTest::touchEvent(w, touchDev).release(1, at({520, 320}), w).stationary(2);
+            QTest::touchEvent(w, touchDev).release(2, at({905, 905}), w);
+            const auto &strokes = backend.page()->layers[0].strokes;
+            qInfo() << "selftest: touch stroke samples" << (strokes.empty() ? 0 : (int)strokes.back()->samples.size())
+                    << "last x" << (strokes.empty() ? 0.f : strokes.back()->samples.back().x);
             qInfo() << "selftest: done, undo available" << backend.canUndo();
         });
     }

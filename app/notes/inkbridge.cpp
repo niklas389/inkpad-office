@@ -9,6 +9,7 @@ extern "C" {
 void FillArea(int x, int y, int w, int h, int color);
 void DynamicUpdateBW(int x, int y, int w, int h);
 void *GetLastTouchSection(unsigned int index);
+unsigned int GetTouchContainerLength(unsigned int index);
 int ScreenWidth(void);
 int ScreenHeight(void);
 }
@@ -23,17 +24,41 @@ bool available() {
     return cached == 1;
 }
 
-PenInfo pen() {
+static PenInfo fromWords(const int *w, int slot) {
     PenInfo p;
-    if (!available()) return p;
-    const int *w = static_cast<const int *>(GetLastTouchSection(0));
     if (!w || !w[0]) return p;
     p.valid = true;
+    p.x = w[1];
+    p.y = w[2];
     p.pressure = std::clamp(w[3] / 4095.0f, 0.0f, 1.0f);
     p.raw_tilt_x = w[4];
     p.raw_tilt_y = w[5];
     p.devtype = w[6];
+    p.slot = slot;
     return p;
+}
+
+PenInfo pen() {
+    if (!available()) return PenInfo();
+    return fromWords(static_cast<const int *>(GetLastTouchSection(0)), 0);
+}
+
+PenInfo penAt(float sx, float sy, float maxDist) {
+    PenInfo best;
+    if (!available()) return best;
+    float bestD = maxDist * maxDist;
+    for (int slot = 0; slot < 5; slot++) {
+        // check the length first: GetLastTouchSection logs "NO TOUCH INFO" for empty slots
+        if (GetTouchContainerLength(slot) == 0) continue;
+        PenInfo p = fromWords(static_cast<const int *>(GetLastTouchSection(slot)), slot);
+        if (!p.valid) continue;
+        float dx = p.x - sx, dy = p.y - sy, d = dx * dx + dy * dy;
+        if (d <= bestD) {
+            bestD = d;
+            best = p;
+        }
+    }
+    return best;
 }
 
 static void fill(int x, int y, int w, int h, int color) {

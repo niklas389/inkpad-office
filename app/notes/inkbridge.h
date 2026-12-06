@@ -8,11 +8,17 @@ struct PenInfo {
     float pressure = 1;  // 0..1
     int devtype = 0;     // 1 finger, 2 pen (firmware 6.11, verified with inktest v3)
     int raw_tilt_x = 0, raw_tilt_y = 0;
+    int x = 0, y = 0;    // screen pixels
+    int slot = -1;       // InkView touch slot
 };
 
 namespace inkbridge {
 bool available();                   // true on the device (pocketbook2 platform)
-PenInfo pen();                      // latest touch sample from InkView
+PenInfo pen();                      // latest sample of touch slot 0
+// Latest sample of the InkView touch slot closest to a screen position
+// (several fingers/palm/pen can be down at once, each in its own slot).
+// Invalid if no active slot is within maxDist pixels.
+PenInfo penAt(float sx, float sy, float maxDist = 60);
 // Draw a black segment straight to the screen and refresh it with DynamicUpdateBW.
 // Coordinates are screen pixels. No-op when not available().
 void draw_segment(int x0, int y0, int x1, int y1, int width);
