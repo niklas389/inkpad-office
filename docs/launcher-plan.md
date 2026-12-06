@@ -75,3 +75,11 @@ Problems:
 - Dock covered by the system status bar. M1.1 keeps `PanelHeight()` (or the unavailable screen area) free at the bottom; `bottom_inset` in the config overrides it.
 
 Later: app icons.
+
+## 9. Home gesture findings (2026-12-06)
+
+- Test with `disable` (launcher binary execs the stock home, same path and PID): the gesture works. So monitor accepts a home screen on user storage; the launcher lacks a reaction the stock app has.
+- Task flags of the launcher are `0xc190`, same as the stock home (Certain, M1 log).
+- Gesture path (Certain, disassembly): `iv_global_gesture_handler` in the foreground app → action → `OpenMainMenu()` → `SendGlobalRequest(66)` = `hw_ipcrequest(0x512, 66)` to monitor (or message `0x106` without multitasking). The stock home uses PocketBook's `libframework2`, which registers request listeners (`SetRequestListener(84/88, …)`); request 66 handling not yet traced.
+- M1.2 adds: Qt platform event logging set programmatically, and a 1 s poll of the active task (`GetActiveTask`) to see whether monitor switches to the launcher on the gesture.
+- KOReader metadata location read from `settings.reader.lua` (`document_metadata_folder`: doc, dir, hash).

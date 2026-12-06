@@ -11,6 +11,8 @@ int NewTask(const char *path, char *const args[], const char *appname, const cha
 void OpenBook(const char *path, const char *parameters, int flags);
 int FindTaskByAppName(const char *appname);   // -1 if not running
 int SetActiveTask(int task, int subtask);
-int PanelHeight(void);                      // height of the system status bar
+int PanelHeight(void);
+int GetCurrentTask(void);                    // this process' task id
+int GetActiveTask(int *subtask);            // task in front (subtask may be NULL)                      // height of the system status bar
 }
 #endif

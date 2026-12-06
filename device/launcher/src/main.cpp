@@ -10,6 +10,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QLoggingCategory>
 #include <QMutex>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -118,7 +119,25 @@ int main(int argc, char *argv[])
 
     QGuiApplication app(argc, argv);
     g_platformHandler = qInstallMessageHandler(logHandler);
+    // The environment variable did not take effect on the device (M1.1); set the rules
+    // directly so the plugin's "Handle event type N" lines reach the log.
+    QLoggingCategory::setFilterRules(QStringLiteral("qt.qpa.*=true"));
     qInfo() << "platform" << QGuiApplication::platformName();
+
+#ifdef INKPAD_DEVICE
+    // Diagnostic (M1.2): log every change of the task in front, to see whether monitor
+    // switches to the launcher's task on the home gesture.
+    auto *taskPoll = new QTimer(&app);
+    QObject::connect(taskPoll, &QTimer::timeout, [] {
+        static int last = -2;
+        const int active = GetActiveTask(nullptr);
+        if (active != last) {
+            qInfo() << "active task" << active << "own task" << GetCurrentTask();
+            last = active;
+        }
+    });
+    taskPoll->start(1000);
+#endif
 
     Launcher launcher(QStringLiteral("/mnt/ext1/system/config/inkpad-launcher.json"), root);
 

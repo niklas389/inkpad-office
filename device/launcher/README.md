@@ -1,4 +1,4 @@
-# InkPad launcher (milestone 1.1)
+# InkPad launcher (milestone 1.2)
 
 Replaces the stock home screen. `monitor.app` starts `system/bin/bookshelf.app` from the device drive instead of the stock home screen (see `docs/home-screen.md`). Plan: `docs/launcher-plan.md`.
 

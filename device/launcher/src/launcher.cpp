@@ -2,6 +2,7 @@
 #include "inkview_tasks.h"
 
 #include <QDebug>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -73,6 +74,26 @@ QStringList toStringList(const QJsonValue &v, const QStringList &fallback)
         if (e.isString())
             out << e.toString();
     return out;
+}
+
+// KOReader's partial MD5 (util.partialMD5): 1 KiB samples at offsets 0, 1 KiB,
+// 4 KiB, 16 KiB, ... (1024 << 2i), until the end of the file.
+QString partialMd5(const QString &path)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    QCryptographicHash md5(QCryptographicHash::Md5);
+    for (int i = -1; i <= 10; ++i) {
+        const qint64 offset = i < 0 ? 0 : (qint64(1024) << (2 * i));
+        if (!f.seek(offset))
+            break;
+        const QByteArray sample = f.read(1024);
+        if (sample.isEmpty())
+            break;
+        md5.addData(sample);
+    }
+    return QString::fromLatin1(md5.result().toHex());
 }
 
 } // namespace
@@ -202,17 +223,26 @@ void Launcher::refreshReading()
     const QString book = luaString(settings, QStringLiteral("lastfile"));
     if (!book.isEmpty() && QFileInfo::exists(dev(book))) {
         const QFileInfo fi(book);
-        // Sidecar locations: next to the book (KOReader default) or in koreader/docsettings.
-        const QString name = fi.completeBaseName() + QStringLiteral(".sdr/metadata.")
-                             + fi.suffix().toLower() + QStringLiteral(".lua");
-        const QStringList candidates = {
-            fi.path() + QLatin1Char('/') + name,
-            QStringLiteral("/mnt/ext1/applications/koreader/docsettings") + fi.path() + QLatin1Char('/') + name,
-        };
-        QString meta;
-        for (const QString &c : candidates)
-            if (meta.isEmpty())
-                meta = readText(dev(c));
+        // Sidecar location follows KOReader's "Book metadata location" setting
+        // (document_metadata_folder): "doc" next to the book (default), "dir" under
+        // koreader/docsettings, "hash" under koreader/hashdocsettings.
+        const QString kodata = QStringLiteral("/mnt/ext1/applications/koreader");
+        const QString mode = luaString(settings, QStringLiteral("document_metadata_folder"));
+        const QString file = QStringLiteral("metadata.") + fi.suffix().toLower() + QStringLiteral(".lua");
+        const QString sdr = fi.completeBaseName() + QStringLiteral(".sdr/");
+        QString sidecar;
+        if (mode == QLatin1String("dir")) {
+            sidecar = kodata + QStringLiteral("/docsettings") + fi.path() + QLatin1Char('/') + sdr + file;
+        } else if (mode == QLatin1String("hash")) {
+            const QString h = partialMd5(dev(book));
+            sidecar = kodata + QStringLiteral("/hashdocsettings/") + h.left(2) + QLatin1Char('/') + h
+                      + QStringLiteral(".sdr/") + file;
+        } else {
+            sidecar = fi.path() + QLatin1Char('/') + sdr + file;
+        }
+        const QString meta = readText(dev(sidecar));
+        qInfo() << "metadata mode" << (mode.isEmpty() ? QStringLiteral("doc (default)") : mode)
+                << "sidecar" << sidecar << (meta.isEmpty() ? "not found" : "found");
         QString title = luaString(meta, QStringLiteral("title"));
         if (title.isEmpty())
             title = fi.completeBaseName();
