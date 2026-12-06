@@ -4,6 +4,9 @@
         <file alias="Tile.qml">qml/Tile.qml</file>
         <file alias="ReadingCard.qml">qml/ReadingCard.qml</file>
         <file alias="PlaceholderWidget.qml">qml/PlaceholderWidget.qml</file>
+        <file alias="CalendarWidget.qml">qml/CalendarWidget.qml</file>
+        <file alias="TaskWidget.qml">qml/TaskWidget.qml</file>
+        <file alias="SmallButton.qml">qml/SmallButton.qml</file>
         <file alias="icons/planner.png">icons/planner.png</file>
         <file alias="icons/planner_pressed.png">icons/planner_pressed.png</file>
         <file alias="icons/notes.png">icons/notes.png</file>

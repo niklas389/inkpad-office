@@ -614,6 +614,17 @@ bool Launcher::setBootApp(const QString &id)
     return ok;
 }
 
+bool Launcher::setCalendarDays(int days)
+{
+    if (days != 1 && days != 2 && days != 7)
+        return false;
+    return editConfig([&](QJsonObject &cfg) {
+        QJsonObject w = cfg.value("widgets").toObject();
+        w.insert("calendar_days", days);
+        cfg.insert("widgets", w);
+    });
+}
+
 QStringList Launcher::categoryNames() const
 {
     QStringList out;

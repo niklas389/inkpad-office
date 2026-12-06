@@ -15,18 +15,20 @@ RCC  = $(QT_HOST)/libexec/rcc
 QINC = $(QT_HOST)/include
 DLIB = $(DEVICE_ROOT)/usr/lib
 
-SRCS = src/main.cpp src/launcher.cpp src/diag.cpp
-MOCS = launcher
-QT_INCS = -I$(QINC) -I$(QINC)/QtCore -I$(QINC)/QtGui -I$(QINC)/QtQml -I$(QINC)/QtQuick
-COMMON_FLAGS = -std=c++17 -O2 -fPIC -DQT_NO_DEBUG $(QT_INCS) -Isrc
+SRCS = src/main.cpp src/launcher.cpp src/diag.cpp src/planner/calendarstore.cpp src/planner/taskstore.cpp src/planner/icsparser.cpp
+MOCS = launcher planner/calendarstore planner/taskstore
+QT_INCS = -I$(QINC) -I$(QINC)/QtCore -I$(QINC)/QtGui -I$(QINC)/QtQml -I$(QINC)/QtQuick -I$(QINC)/QtNetwork
+ICAL_INC    ?= /usr/include/libical
+COMMON_FLAGS = -std=c++17 -O2 -fPIC -DQT_NO_DEBUG $(QT_INCS) -I$(ICAL_INC) -Isrc
 
-DEV_FLAGS = $(COMMON_FLAGS) -DINKPAD_DEVICE -march=armv7-a -mfpu=neon -mfloat-abi=hard
+# -U_TIME_BITS: the device libical uses a 32-bit time_t (see device/planner/Makefile).
+DEV_FLAGS = $(COMMON_FLAGS) -DINKPAD_DEVICE -march=armv7-a -mfpu=neon -mfloat-abi=hard -U_TIME_BITS
 DEV_LDFLAGS = -pie -L$(DLIB) -Wl,-rpath-link,$(DLIB) -Wl,--allow-shlib-undefined -Wl,--as-needed
 # libinkview must be loaded at start (executable stack, see docs/phase0.md).
-DEV_LIBS = -lQt6Quick -lQt6Qml -lQt6Gui -lQt6Core -Wl,--no-as-needed -linkview -Wl,--as-needed
+DEV_LIBS = -lQt6Quick -lQt6Qml -lQt6Network -lQt6Gui -lQt6Core -lical -Wl,--no-as-needed -linkview -Wl,--as-needed
 
 HOST_LDFLAGS = -L$(QT_HOST)/lib -Wl,-rpath,$(QT_HOST)/lib
-HOST_LIBS = -lQt6Quick -lQt6Qml -lQt6Gui -lQt6Core
+HOST_LIBS = -lQt6Quick -lQt6Qml -lQt6Network -lQt6Gui -lQt6Core -lical
 
 DEV_OUT  = build/device/bookshelf.app
 HOST_OUT = build/host/inkpad-launcher
@@ -35,7 +37,7 @@ all: $(DEV_OUT)
 host: $(HOST_OUT)
 
 build/gen/moc_%.cpp: src/%.h
-	@mkdir -p build/gen
+	@mkdir -p $(dir $@)
 	$(MOC) $(QT_INCS) $< -o $@
 
 build/gen/qrc_launcher.cpp: launcher.qrc $(wildcard qml/*.qml) $(wildcard icons/*.png)
@@ -44,12 +46,12 @@ build/gen/qrc_launcher.cpp: launcher.qrc $(wildcard qml/*.qml) $(wildcard icons/
 
 GEN = $(MOCS:%=build/gen/moc_%.cpp) build/gen/qrc_launcher.cpp
 
-$(DEV_OUT): $(SRCS) $(GEN) $(wildcard src/*.h)
+$(DEV_OUT): $(SRCS) $(GEN) $(wildcard src/*.h src/planner/*.h)
 	@mkdir -p $(dir $@)
 	$(CROSS)g++ $(DEV_FLAGS) $(SRCS) $(GEN) -o $@ $(DEV_LDFLAGS) $(DEV_LIBS)
 	$(CROSS)strip $@
 
-$(HOST_OUT): $(SRCS) $(GEN) $(wildcard src/*.h)
+$(HOST_OUT): $(SRCS) $(GEN) $(wildcard src/*.h src/planner/*.h)
 	@mkdir -p $(dir $@)
 	g++ $(COMMON_FLAGS) $(SRCS) $(GEN) -o $@ $(HOST_LDFLAGS) $(HOST_LIBS)
 

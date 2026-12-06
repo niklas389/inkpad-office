@@ -40,6 +40,25 @@ If the dock is still covered by the status bar, set `"bottom_inset"` (pixels) in
 - The home page is a grid set by `home` in the config (see `config/inkpad-launcher.json.example`).
 - `launcher.log` is recreated within a second if it is deleted.
 
+## Calendar and task widgets (M3)
+
+The `calendar` and `tasks` widgets show the Planner's data. They read the Planner's
+folder `/mnt/ext1/applications/inkpad-planner` (`config.ini` and `cache/`), so set up the
+calendars (`[proton]`, `[calendar1]`...) and the task server (`[caldav]`) there once.
+
+- Calendar: today, 2 days or 7 days (buttons in the widget, saved as
+  `widgets.calendar_days`). Update fetches the calendars. Tap an event to open the Planner.
+- Tasks: open tasks of all lists, overdue and dated first, then undated. Tap the box to
+  tick a task off; it stays visible ticked so a wrong tap can be undone. Update syncs with
+  the server; changes made offline are sent at the next sync. Tap a task to open the Planner.
+- Updates run 5 s after start, when the home screen comes back and its data is older than
+  30 min, and periodically while the home screen is in front (Planner's
+  `refresh_minutes`), never while another app is in front.
+- The Planner and the launcher share `cache/tasks.json`; each reloads it when the other
+  changed it before it changes a task.
+- The calendar/task code is a copy of the Planner's (`src/planner/`, from branch
+  `claude/project-thread-lfjiiz`); lines marked `LAUNCHER:` are the only changes.
+
 ## Build
 
 ```sh

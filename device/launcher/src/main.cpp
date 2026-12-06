@@ -5,6 +5,8 @@
 #include "launcher.h"
 #include "inkview_tasks.h"
 #include "diag.h"
+#include "planner/calendarstore.h"
+#include "planner/taskstore.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -282,6 +284,13 @@ int main(int argc, char *argv[])
     engine.rootContext()->setContextProperty(QStringLiteral("windowWidth"), screen.width());
     engine.rootContext()->setContextProperty(QStringLiteral("windowHeight"), screen.height());
     engine.rootContext()->setContextProperty(QStringLiteral("launcher"), &launcher);
+    // M3: calendar and task widgets read the planner's data folder (config.ini, cache/).
+    // Both programs may change cache/tasks.json; the stores reload it when the other did.
+    const QString plannerDir = root + QStringLiteral("/mnt/ext1/applications/inkpad-planner");
+    static CalendarStore *calendarStore = new CalendarStore(plannerDir, &app);
+    static TaskStore *taskStore = new TaskStore(plannerDir, &app);
+    engine.rootContext()->setContextProperty(QStringLiteral("calendarStore"), calendarStore);
+    engine.rootContext()->setContextProperty(QStringLiteral("taskStore"), taskStore);
     engine.addImageProvider(QStringLiteral("icons"), new IconProvider(&launcher));
     // Tests: LAUNCHER_PAGE=apps|hidden|settings opens that page (screenshots).
     engine.rootContext()->setContextProperty(QStringLiteral("initialPage"), qEnvironmentVariable("LAUNCHER_PAGE"));
@@ -322,11 +331,28 @@ int main(int argc, char *argv[])
     QObject::connect(&app, &QGuiApplication::applicationStateChanged, &launcher,
                      [&launcher](Qt::ApplicationState s) {
                          qInfo() << "application state" << int(s);
-                         if (s == Qt::ApplicationActive) {
+                         const bool active = s == Qt::ApplicationActive;
+                         // Periodic network updates only while the home screen is in front.
+                         calendarStore->setAutoRefresh(active);
+                         taskStore->setAutoSync(active);
+                         if (active) {
                              launcher.reload();
                              launcher.refreshReading();
+                             calendarStore->reloadIfChanged();
+                             taskStore->reloadIfChanged();
+                             const QDateTime stale = QDateTime::currentDateTime().addSecs(-30 * 60);
+                             if (calendarStore->configured() && (!calendarStore->lastSync().isValid() || calendarStore->lastSync() < stale))
+                                 calendarStore->refresh();
+                             if (taskStore->configured() && (!taskStore->lastSync().isValid() || taskStore->lastSync() < stale))
+                                 taskStore->sync();
                          }
                      });
+
+    // First update a few seconds after start (Wi-Fi may still be coming up).
+    QTimer::singleShot(5000, &app, [] {
+        calendarStore->refresh();
+        taskStore->sync();
+    });
 
     // Installed after the platform plugin, which sets its own handlers during start-up.
     for (int sig : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT})

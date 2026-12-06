@@ -66,6 +66,7 @@ public:
     Q_INVOKABLE void openLastBook();
     Q_INVOKABLE bool setHidden(const QString &id, bool hidden);   // writes the config file
     Q_INVOKABLE bool setBootApp(const QString &id);               // "" = none
+    Q_INVOKABLE bool setCalendarDays(int days);                   // 1, 2 or 7
     Q_INVOKABLE QStringList iconFiles() const;
     Q_INVOKABLE QString iconUrl(const QString &file) const;      // file:// URL for a picker thumbnail                    // PNGs in iconDir (no pressed variants)
     Q_INVOKABLE bool setIcon(const QString &id, const QString &file);   // "" = back to default

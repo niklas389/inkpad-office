@@ -107,15 +107,8 @@ Window {
                 }
             }
             Component { id: readingComp; ReadingCard {} }
-            Component {
-                id: calendarComp
-                PlaceholderWidget {
-                    text: "Calendar (" + (launcher.calendarDays === 1 ? "today"
-                          : launcher.calendarDays === 2 ? "today and tomorrow" : "next 7 days")
-                          + ")\nmilestone 3"
-                }
-            }
-            Component { id: tasksComp; PlaceholderWidget { text: "Tasks\nmilestone 3" } }
+            Component { id: calendarComp; CalendarWidget {} }
+            Component { id: tasksComp; TaskWidget {} }
             Component {
                 id: appComp
                 Tile {
