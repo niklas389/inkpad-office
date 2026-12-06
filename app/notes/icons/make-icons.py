@@ -30,6 +30,6 @@ here = os.path.dirname(os.path.abspath(__file__))
 for name, body in D.items():
     for suffix, col in (('', '#000000'), ('-w', '#ffffff')):
         svg = ('<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" fill="none" '
-               f'stroke="{col}" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">{body}</svg>\n')
+               f'stroke="{col}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">{body}</svg>\n')
         with open(os.path.join(here, name + suffix + '.svg'), 'w') as f: f.write(svg)
 print(len(D), 'icons')

@@ -20,7 +20,7 @@ Log: `inkpad-office/notes.log`.
 - View: the page image is the view itself (item size), rendered by inkcore at the display scale, so it is sharp at every zoom level and the fast paths copy it 1:1. Zoom 1x to 4x with a two-finger pinch/pan (engages only after clear finger movement and never while the pen draws; a black-and-white preview follows the fingers, the sharp re-render comes when a finger lifts). The fit button returns to the whole page.
 - Refresh button: repaints the page and runs InkView `FullUpdate()` to clear ghosting.
 - Templates: blank, lined, lined with both margins, dot grid, grid, Cornell, weekly planner (labels from a small built-in stroke font), each with small/medium/large spacing (45/60/80 units).
-- Icons: `icons/make-icons.py` writes the SVG icons (black and white variants); the device Qt has the SVG image plugin.
+- Icons: taken at runtime from the device theme (InkView `GetResource`, names from Line.pbt, see `themeicons.cpp`), so they match the stock apps; active = white icon on a black disc like the stock tools. `icons/make-icons.py` writes thin SVG fallbacks (emulator, missing names, fineliner).
 - Bottom inset: the PocketBook status bar covers the bottom of the window (136 px on the InkPad One); the UI keeps clear of InkView `PanelHeight()` (136 if it reports 0; `INKNOTES_PANEL` overrides).
 - Crash reports: on a fatal signal, `notes.log` gets the fault address, PC, LR and code pointers from the stack as `module+offset` (the binary exports its symbols for this).
 

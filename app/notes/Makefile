@@ -29,7 +29,7 @@ LDFLAGS  = -pie -rdynamic -L$(DLIB) -Wl,-rpath-link,$(DLIB) -Wl,--allow-shlib-un
 LIBS     = -lQt6Test -lQt6Quick -lQt6Qml -lQt6Gui -lQt6Core -Wl,--no-as-needed -linkview -Wl,--as-needed
 
 CORE_SRC = $(wildcard $(CORE)/src/*.cpp)
-APP_SRC  = main.cpp notesbackend.cpp pagecanvas.cpp inkbridge.cpp
+APP_SRC  = main.cpp notesbackend.cpp pagecanvas.cpp inkbridge.cpp themeicons.cpp
 MOC_HDR  = notesbackend.h pagecanvas.h
 OBJS = $(patsubst %.cpp,build/%.o,$(APP_SRC)) \
        $(patsubst $(CORE)/src/%.cpp,build/core_%.o,$(CORE_SRC)) \
