@@ -168,6 +168,10 @@ int main(int argc, char *argv[]) {
     qInstallMessageHandler(logHandler);
     qInfo() << "---- InkPad Notes start, pid" << getpid() << "uid" << getuid();
 
+    // Qt Quick merges touch moves that arrive between two frames into one
+    // (only the newest point survives). With the slow software renderer that
+    // drops pen samples on fast strokes, so every sample is delivered instead.
+    if (!qEnvironmentVariableIsSet("QML_NO_TOUCH_COMPRESSION")) qputenv("QML_NO_TOUCH_COMPRESSION", "1");
     QGuiApplication app(argc, argv);
     g_platformHandler = qInstallMessageHandler(logHandler);
     // the platform plugin may install its own crash handlers; ours print a backtrace

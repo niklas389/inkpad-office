@@ -274,9 +274,31 @@ int PageCanvas::chipAt(QPointF p) const {
 void PageCanvas::liveSegment(float ax, float ay, float bx, float by, float widthPage) {
     if (!m_fastInk || !inkbridge::available()) return;
     QPointF a = toScreen(ax, ay), b = toScreen(bx, by);
+    QElapsedTimer t;
+    t.start();
     inkbridge::draw_segment((int)std::lround(a.x()), (int)std::lround(a.y()), (int)std::lround(b.x()),
                             (int)std::lround(b.y()), std::max(1, (int)std::lround(widthPage * m_scale)));
-    inkbridge::flush();
+    scheduleFlush();
+    m_statDrawNs += t.nsecsElapsed();
+}
+
+// Segments drawn while more pen events wait in the queue share one
+// DynamicUpdateBW: the update runs once the queue is drained, or at the latest
+// every 20 ms, so a slow display update does not hold back the input.
+void PageCanvas::scheduleFlush() {
+    if (!m_flushClock.isValid()) m_flushClock.start();
+    if (m_flushClock.elapsed() >= 20) {
+        inkbridge::flush();
+        m_flushClock.restart();
+        return;
+    }
+    if (m_flushQueued) return;
+    m_flushQueued = true;
+    QTimer::singleShot(0, this, [this] {
+        m_flushQueued = false;
+        inkbridge::flush();
+        m_flushClock.restart();
+    });
 }
 
 void PageCanvas::begin(QPointF itemPos, float pressure) {
@@ -288,6 +310,9 @@ void PageCanvas::begin(QPointF itemPos, float pressure) {
     m_clock.start();
     if (mode == QLatin1String("draw")) {
         m_phase = Phase::Drawing;
+        m_statEvents = 0;
+        m_statMaxGap = 0;
+        m_statDrawNs = 0;
         m_stroke = std::make_shared<Stroke>();
         m_stroke->tool = m_backend->toolEnum();
         m_stroke->width = m_backend->strokeWidth();
@@ -338,7 +363,10 @@ void PageCanvas::move(QPointF itemPos, float pressure) {
         s.pressure = pressure;
         s.t_ms = (uint32_t)m_clock.elapsed();
         const Sample &last = m_stroke->samples.back();
-        if (std::hypot(s.x - last.x, s.y - last.y) < 0.75f) return;
+        m_statEvents++;
+        const float gap = std::hypot(s.x - last.x, s.y - last.y);
+        if (gap < 0.75f) return;
+        m_statMaxGap = std::max(m_statMaxGap, gap);
         if (m_stroke->tool != Tool::Highlighter) {
             float w = m_stroke->width;
             if (m_stroke->tool == Tool::Ballpoint || m_stroke->tool == Tool::Pencil) w *= 0.6f + 0.4f * pressure;
@@ -392,7 +420,9 @@ void PageCanvas::end() {
             rerenderRegion(r, false);
             m_pendingRect.add(r);
             m_pendingSave = true;
-            qInfo() << "stroke committed:" << n << "samples, pen-up work" << t.elapsed() << "ms";
+            inkbridge::flush();
+            qInfo() << "stroke committed:" << n << "samples," << m_statEvents << "move events in" << m_clock.elapsed()
+                    << "ms, largest gap" << m_statMaxGap << "units, drawing" << m_statDrawNs / 1000000 << "ms, pen-up work" << t.elapsed() << "ms";
         } else {
             rerenderRegion(r);
             m_backend->edited(false);

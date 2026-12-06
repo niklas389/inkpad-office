@@ -77,6 +77,13 @@ private:
     QPointF m_chipPos;
     QElapsedTimer m_chipClock;          // a palm resting on a chip is not a tap
     inkcore::RectF m_scaleFrom;         // selection bounds when resizing started
+    void scheduleFlush();               // one screen update for a burst of segments
+    bool m_flushQueued = false;
+    QElapsedTimer m_flushClock;
+    // per-stroke input statistics (log): event count, largest gap between samples
+    int m_statEvents = 0;
+    float m_statMaxGap = 0;
+    qint64 m_statDrawNs = 0;
     void liveSegment(float ax, float ay, float bx, float by, float widthPage);
 
     NotesBackend *m_backend = nullptr;
