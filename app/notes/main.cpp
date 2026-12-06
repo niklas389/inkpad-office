@@ -24,6 +24,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include "inkbridge.h"
 #include "notesbackend.h"
 #include "pagecanvas.h"
 
@@ -212,6 +213,11 @@ int main(int argc, char *argv[]) {
             backend.undo();
             const int n2 = nStrokes();
             backend.redo();
+            if (const inkbridge::Framebuffer *fb = qEnvironmentVariableIsSet("INKNOTES_FAKEFB") ? inkbridge::framebuffer() : nullptr) {
+                QImage(fb->addr, fb->width, fb->height, fb->stride, QImage::Format_Grayscale8)
+                    .save(qEnvironmentVariable("INKNOTES_FAKEFB"));
+                w->grabWindow().save(qEnvironmentVariable("INKNOTES_FAKEFB") + QStringLiteral(".qt.png"));
+            }
             qInfo() << "selftest: erase strokes" << n0 << "->" << n1 << ", one undo ->" << n2 << ", redo ->" << nStrokes();
             backend.setMode(QStringLiteral("lasso"));
             stroke({QPointF(150, 1300), QPointF(1250, 1300), QPointF(1250, 1450), QPointF(150, 1450), QPointF(150, 1300)});

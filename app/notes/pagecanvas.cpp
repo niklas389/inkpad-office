@@ -287,21 +287,67 @@ void PageCanvas::end() {
     if (m_pendingSave || !m_pendingRect.empty()) m_settle.start();
 }
 
+// Fast path for erasing: copy the rendered page image straight into the
+// screen buffer (scaled, nearest pixel) and refresh it with DynamicUpdateBW,
+// optionally with the eraser circle on top. Returns false if not available.
+bool PageCanvas::fastBlit(QRect sr, bool ring) {
+    const inkbridge::Framebuffer *fb = m_fastInk ? inkbridge::framebuffer() : nullptr;
+    if (!fb || m_img.isNull()) return false;
+    const QPointF o = mapToScene(QPointF(0, 0));
+    QRect itemScreen = QRectF(o, size()).toAlignedRect();
+    sr = sr.intersected(QRect(0, 0, fb->width, fb->height)).intersected(itemScreen);
+    if (sr.isEmpty()) return true;
+    const float inv = 1.0f / m_scale;
+    const float rc = eraseRadius() * m_scale;
+    const QPointF cc = toScreen((float)m_cursor.x(), (float)m_cursor.y());
+    for (int sy = sr.top(); sy <= sr.bottom(); sy++) {
+        unsigned char *row = fb->addr + (size_t)sy * fb->stride;
+        const int py = (int)((sy + 0.5f - o.y() - m_oy) * inv);
+        const bool rowIn = py >= 0 && py < m_img.height();
+        const uchar *src = rowIn ? m_img.constScanLine(py) : nullptr;
+        for (int sx = sr.left(); sx <= sr.right(); sx++) {
+            const int px = (int)((sx + 0.5f - o.x() - m_ox) * inv);
+            unsigned char v = (rowIn && px >= 0 && px < m_img.width()) ? src[px] : 255;
+            if (ring) {
+                float d = std::hypot(sx + 0.5f - (float)cc.x(), sy + 0.5f - (float)cc.y());
+                if (std::fabs(d - rc) < 1.2f) v = 0;
+            }
+            row[sx] = v;
+        }
+    }
+    inkbridge::mark(sr.x(), sr.y(), sr.width(), sr.height());
+    return true;
+}
+
+QRect PageCanvas::screenRectOf(const RectF &r) const {
+    QPointF a = toScreen(r.x0, r.y0), b = toScreen(r.x1, r.y1);
+    return QRectF(a, b).normalized().toAlignedRect().adjusted(-3, -3, 3, 3);
+}
+
 float PageCanvas::eraseRadius() const {
     return (m_eraseKind == QLatin1String("erase") ? 8.0f : 14.0f) * (1 + (m_backend ? m_backend->sizeIndex() : 1));
 }
 
 // Circle around the pen tip while erasing, painted by Qt in paint().
 void PageCanvas::moveCursor(QPointF pagePos, bool visible) {
-    auto rectOf = [this](QPointF c) {
-        float r = eraseRadius() * m_scale + 4;
-        QPointF sc(m_ox + c.x() * m_scale, m_oy + c.y() * m_scale);
-        return QRectF(sc.x() - r, sc.y() - r, 2 * r, 2 * r).toAlignedRect();
+    auto ringRect = [this](QPointF c) {
+        float r = eraseRadius();
+        return RectF{(float)c.x() - r, (float)c.y() - r, (float)c.x() + r, (float)c.y() + r};
     };
-    if (m_cursorVisible) update(rectOf(m_cursor));
+    RectF area;
+    if (m_cursorVisible) area.add(ringRect(m_cursor));
     m_cursorVisible = visible;
     m_cursor = pagePos;
-    if (visible) update(rectOf(m_cursor));
+    if (visible) area.add(ringRect(m_cursor));
+    if (area.empty()) return;
+    if (m_phase == Phase::Erasing && fastBlit(screenRectOf(area), visible)) {
+        m_pendingRect.add(area);  // Qt repaints it in grey when the pen rests
+        inkbridge::flush();
+        return;
+    }
+    QRect ir((int)(m_ox + area.x0 * m_scale) - 4, (int)(m_oy + area.y0 * m_scale) - 4,
+             (int)((area.x1 - area.x0) * m_scale) + 8, (int)((area.y1 - area.y0) * m_scale) + 8);
+    update(ir);
 }
 
 // Erase along the part of the eraser path not processed yet and repaint the
@@ -324,8 +370,14 @@ void PageCanvas::eraseStep() {
     RectF changed;
     for (const StrokePtr &sp : before)
         if (std::find(after.begin(), after.end(), sp) == after.end()) changed.add(sp->bounds());
-    rerenderRegion(changed);
     m_pendingSave = true;
+    rerenderRegion(changed, false);
+    if (fastBlit(screenRectOf(changed), m_cursorVisible)) {
+        inkbridge::flush();
+        m_pendingRect.add(changed);  // Qt repaints it (anti-aliased) when the pen rests
+    } else {
+        rerenderRegion(changed, true);
+    }
 }
 
 // Touch handling. Qt reports pen, fingers and palm alike as touch points

@@ -3,6 +3,7 @@
 #include <QGuiApplication>
 #include <algorithm>
 #include <cmath>
+#include <vector>
 #include <cstdlib>
 
 extern "C" {
@@ -11,6 +12,8 @@ void DynamicUpdateBW(int x, int y, int w, int h);
 void *GetLastTouchSection(unsigned int index);
 unsigned int GetTouchContainerLength(unsigned int index);
 int ScreenWidth(void);
+struct icanvas_s { int width, height, scanline, depth, clipx1, clipx2, clipy1, clipy2; unsigned char *addr; };
+struct icanvas_s *GetCanvas(void);
 int ScreenHeight(void);
 }
 
@@ -110,6 +113,33 @@ void draw_white_box(int x, int y, int w, int h) {
     fill(x, y, w, h, 0xffffff);
     grow(x, y, w, h);
 }
+
+const Framebuffer *framebuffer() {
+    static int state = -1;
+    static Framebuffer fb;
+    if (state < 0) {
+        state = 0;
+        if (!available() && qEnvironmentVariableIsSet("INKNOTES_FAKEFB")) {
+            // emulator test of the fast paths: a plain buffer stands in for the screen
+            static std::vector<unsigned char> buf(1404 * 1872, 128);
+            fb = Framebuffer{buf.data(), 1404, 1872, 1404};
+            state = 1;
+        } else if (available()) {
+            const icanvas_s *c = GetCanvas();
+            // layout from SDK 6.x; checked against the panel before use
+            if (c && c->addr && c->depth == 8 && c->width == ScreenWidth() && c->height == ScreenHeight() &&
+                c->scanline >= c->width && c->scanline < 4 * c->width) {
+                fb = Framebuffer{c->addr, c->width, c->height, c->scanline};
+                state = 1;
+            }
+            qInfo("inkbridge: canvas %s (%dx%d depth %d scanline %d)", state ? "usable" : "NOT usable",
+                  c ? c->width : -1, c ? c->height : -1, c ? c->depth : -1, c ? c->scanline : -1);
+        }
+    }
+    return state == 1 ? &fb : nullptr;
+}
+
+void mark(int x, int y, int w, int h) { grow(x, y, w, h); }
 
 void flush() {
     if (!available() || g_x1 < g_x0) return;

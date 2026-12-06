@@ -54,6 +54,8 @@ private:
     void end();
     void cancelStroke();
     void eraseStep();
+    bool fastBlit(QRect screenRect, bool ring);
+    QRect screenRectOf(const inkcore::RectF &r) const;
     float eraseRadius() const;
     void moveCursor(QPointF pagePos, bool visible = true);
     void liveSegment(float ax, float ay, float bx, float by, float widthPage);
@@ -73,7 +75,7 @@ private:
     QString m_eraseKind;
     size_t m_eraseFrom = 0;      // first path point not yet erased along
     QElapsedTimer m_eraseClock;
-    int m_eraseIntervalMs = qEnvironmentVariableIntValue("INKNOTES_ERASE_MS") > 0 ? qEnvironmentVariableIntValue("INKNOTES_ERASE_MS") : 60;
+    int m_eraseIntervalMs = qEnvironmentVariableIntValue("INKNOTES_ERASE_MS") > 0 ? qEnvironmentVariableIntValue("INKNOTES_ERASE_MS") : 30;
     bool m_cursorVisible = false;
     QPointF m_cursor;            // eraser circle centre, page coordinates         // eraser of the current Erasing phase
     QString m_probe;             // distinct raw flag words seen in this touch (side button probe) // held item positions while buffering
