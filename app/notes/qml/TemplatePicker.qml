@@ -46,6 +46,7 @@ Rectangle {
                 }
             }
         }
+        Text { text: "New notebooks start with the template picked last."; font.pixelSize: 22; color: "#444444" }
         Btn { text: "Done"; onClicked: picker.done() }
     }
 }

@@ -1,5 +1,6 @@
 // Notebook library and editing state, exposed to QML.
 #pragma once
+#include <QMap>
 #include <QObject>
 #include <QString>
 #include <QVariantList>
@@ -153,6 +154,12 @@ private:
     QString m_mode = QStringLiteral("draw");
     QString m_lastEraser = QStringLiteral("eraseArea");
     int m_size = 1;
+    QMap<QString, int> m_sizes;          // size per tool
+    QString m_newTemplate = QStringLiteral("lined");
+    int m_newSpacing = 1;
+    QString settingsFile() const;
+    void loadSettings();
+    void saveSettings() const;
     inkcore::Selection m_sel;
     std::vector<inkcore::StrokePtr> m_clip;
     std::string m_clipPageId;

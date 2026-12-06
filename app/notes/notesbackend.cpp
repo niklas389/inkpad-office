@@ -7,6 +7,7 @@
 #include <QDir>
 #include <QFile>
 #include <QRegularExpression>
+#include <QSettings>
 #include <QtDebug>
 #include <QPageSize>
 #include <QPainter>
@@ -27,11 +28,47 @@ using namespace inkcore;
 static const char *kToolNames[] = {"ballpoint", "fineliner", "marker", "highlighter", "pencil", "calligraphy"};
 static const float kBaseWidth[] = {3.5f, 3.0f, 10.0f, 28.0f, 4.0f, 10.0f};
 static const float kSizeFactor[] = {0.6f, 1.0f, 1.8f};
+static const float kSpacings[3] = {45, 60, 80};  // template line spacing: small, medium, large
 
 NotesBackend::NotesBackend(QObject *parent) : QObject(parent) {
     m_root = qEnvironmentVariable("INKNOTES_DIR", QStringLiteral("/mnt/ext1/Notes"));
     QDir().mkpath(m_root);
+    loadSettings();
     refresh();
+}
+
+// Remembered between runs: tool, size per tool, last eraser, and the template
+// last picked (used for new notebooks).
+QString NotesBackend::settingsFile() const {
+    if (qEnvironmentVariableIsSet("INKNOTES_SETTINGS")) return qEnvironmentVariable("INKNOTES_SETTINGS");
+    return qEnvironmentVariable("INKNOTES_LOG_DIR", QStringLiteral("/mnt/ext1/inkpad-office")) + QStringLiteral("/notes.ini");
+}
+
+void NotesBackend::loadSettings() {
+    QSettings st(settingsFile(), QSettings::IniFormat);
+    const QString tool = st.value(QStringLiteral("pen/tool")).toString();
+    for (int i = 0; i < kToolCount; i++)
+        if (tool == QLatin1String(kToolNames[i])) m_tool = tool;
+    for (int i = 0; i < kToolCount; i++) {
+        const QString k = QStringLiteral("pen/size_") + QLatin1String(kToolNames[i]);
+        if (st.contains(k)) m_sizes[QLatin1String(kToolNames[i])] = std::clamp(st.value(k).toInt(), 0, 2);
+    }
+    m_size = m_sizes.value(m_tool, 1);
+    const QString er = st.value(QStringLiteral("pen/eraser")).toString();
+    if (er == QLatin1String("erase") || er == QLatin1String("eraseArea")) m_lastEraser = er;
+    Template t;
+    const QString tn = st.value(QStringLiteral("template/name")).toString();
+    if (template_from_name(tn.toStdString(), t)) m_newTemplate = tn;
+    m_newSpacing = std::clamp(st.value(QStringLiteral("template/spacing"), 1).toInt(), 0, 2);
+}
+
+void NotesBackend::saveSettings() const {
+    QSettings st(settingsFile(), QSettings::IniFormat);
+    st.setValue(QStringLiteral("pen/tool"), m_tool);
+    for (auto it = m_sizes.constBegin(); it != m_sizes.constEnd(); ++it) st.setValue(QStringLiteral("pen/size_") + it.key(), it.value());
+    st.setValue(QStringLiteral("pen/eraser"), m_lastEraser);
+    st.setValue(QStringLiteral("template/name"), m_newTemplate);
+    st.setValue(QStringLiteral("template/spacing"), m_newSpacing);
 }
 
 void NotesBackend::setStatus(const QString &s) {
@@ -195,7 +232,10 @@ void NotesBackend::createNotebook(const QString &title) {
                     ? QStringLiteral("Notes %1").arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm")))
                     : title.trimmed();
     Notebook nb = new_notebook(t.toStdString());
-    nb.pages[0].tmpl = Template::Lined;
+    Template tmpl = Template::Lined;
+    template_from_name(m_newTemplate.toStdString(), tmpl);
+    nb.pages[0].tmpl = tmpl;
+    nb.pages[0].tmpl_spacing = kSpacings[std::clamp(m_newSpacing, 0, 2)];
     QString folder = folderFor(t);
     std::string err;
     if (!save_notebook(nb, folder.toStdString(), &err)) {
@@ -304,19 +344,26 @@ float NotesBackend::strokeWidth() const { return kBaseWidth[(int)toolEnum()] * k
 
 void NotesBackend::setTool(const QString &t) {
     m_tool = t;
+    m_size = m_sizes.value(t, 1);
     m_mode = QStringLiteral("draw");
     clearSelection();
+    saveSettings();
     emit toolChanged();
 }
 void NotesBackend::setMode(const QString &m) {
     qInfo() << "mode" << m;
     m_mode = m;
-    if (m == QLatin1String("erase") || m == QLatin1String("eraseArea")) m_lastEraser = m;
+    if (m == QLatin1String("erase") || m == QLatin1String("eraseArea")) {
+        m_lastEraser = m;
+        saveSettings();
+    }
     if (m != QLatin1String("lasso")) clearSelection();
     emit toolChanged();
 }
 void NotesBackend::setSizeIndex(int s) {
     m_size = std::clamp(s, 0, 2);
+    m_sizes[m_tool] = m_size;
+    saveSettings();
     emit toolChanged();
 }
 
@@ -375,7 +422,6 @@ void NotesBackend::deletePage() {
     emit pageChanged();
     emit historyChanged();
 }
-static const float kSpacings[3] = {45, 60, 80};
 
 int NotesBackend::templateSpacing() const {
     if (!m_nb) return 1;
@@ -388,6 +434,9 @@ void NotesBackend::setTemplate(const QString &name, int spacingIndex) {
     Template t;
     if (!template_from_name(name.toStdString(), t)) return;
     m_ed->set_template(m_page, t, kSpacings[std::clamp(spacingIndex, 0, 2)]);
+    m_newTemplate = name;  // new notebooks start with the last template picked
+    m_newSpacing = std::clamp(spacingIndex, 0, 2);
+    saveSettings();
     save();
     emit pageChanged();
     emit historyChanged();
