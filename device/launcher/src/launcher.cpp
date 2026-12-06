@@ -141,7 +141,8 @@ void Launcher::discoverApps()
         const QString id = QStringLiteral("user.") + fi.completeBaseName();
         m_apps.insert(id, {{"id", id}, {"title", fi.completeBaseName()}, {"path", path}});
     }
-    m_apps.insert("apps", {{"id", "apps"}, {"title", "All apps"}, {"special", true}});
+    m_apps.insert("apps", {{"id", "apps"}, {"title", "All apps"}, {"special", true},
+                           {"theme", "desktop_app_apps"}});   // stock "Applications" icon
 }
 
 void Launcher::reload()

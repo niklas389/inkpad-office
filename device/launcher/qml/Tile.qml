@@ -30,7 +30,7 @@ Rectangle {
         smooth: true
         opacity: tile.dimmed ? 0.4 : 1
         source: tile.showIcon && side > 0
-                ? "image://icons/" + tile.entry.id + (ma.pressed ? "/pressed" : "/normal") + "?" + tile.entry.iconRev
+                ? "image://icons/" + tile.entry.id + (ma.pressed || tile.inverted ? "/pressed" : "/normal") + "?" + tile.entry.iconRev
                 : ""
     }
     Text {
