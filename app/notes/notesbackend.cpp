@@ -1,6 +1,7 @@
 #include "notesbackend.h"
 
 #include <algorithm>
+#include <functional>
 
 #include <QDateTime>
 #include <QDir>
@@ -28,11 +29,31 @@ void NotesBackend::setStatus(const QString &s) {
     emit statusChanged();
 }
 
+// Library: the folder tree under m_root. A directory with notebook.json is a
+// notebook; any other directory is a folder (except Export/ at the top).
+QString NotesBackend::currentDir() const {
+    return m_dir.isEmpty() ? m_root : m_root + '/' + m_dir;
+}
+
+bool NotesBackend::isNotebookDir(const QString &path) {
+    return QFile::exists(path + QStringLiteral("/notebook.json"));
+}
+
 void NotesBackend::refresh() {
-    QVariantList list;
-    QDir root(m_root);
-    for (const QFileInfo &fi : root.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
-        if (!QFile::exists(fi.filePath() + QStringLiteral("/notebook.json"))) continue;
+    if (!m_dir.isEmpty() && !QFileInfo(currentDir()).isDir()) m_dir.clear();
+    QVariantList folders, list;
+    QDir dir(currentDir());
+    for (const QFileInfo &fi : dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name | QDir::IgnoreCase)) {
+        if (!isNotebookDir(fi.filePath())) {
+            if (m_dir.isEmpty() && fi.fileName() == QLatin1String("Export")) continue;
+            QVariantMap m;
+            m[QStringLiteral("kind")] = QStringLiteral("folder");
+            m[QStringLiteral("folder")] = fi.filePath();
+            m[QStringLiteral("title")] = fi.fileName();
+            m[QStringLiteral("count")] = (int)QDir(fi.filePath()).entryList(QDir::Dirs | QDir::NoDotAndDotDot).size();
+            folders.push_back(m);
+            continue;
+        }
         Notebook nb;
         std::string err;
         if (!load_notebook(fi.filePath().toStdString(), nb, &err)) {
@@ -40,6 +61,7 @@ void NotesBackend::refresh() {
             continue;
         }
         QVariantMap m;
+        m[QStringLiteral("kind")] = QStringLiteral("notebook");
         m[QStringLiteral("folder")] = fi.filePath();
         m[QStringLiteral("title")] = QString::fromStdString(nb.title);
         m[QStringLiteral("pages")] = (int)nb.pages.size();
@@ -50,17 +72,112 @@ void NotesBackend::refresh() {
     std::sort(list.begin(), list.end(), [](const QVariant &a, const QVariant &b) {
         return a.toMap()[QStringLiteral("modifiedMs")].toLongLong() > b.toMap()[QStringLiteral("modifiedMs")].toLongLong();
     });
-    m_list = list;
+    m_list = folders + list;
     emit notebooksChanged();
 }
 
-QString NotesBackend::folderFor(const QString &title) const {
-    QString base = title.trimmed();
-    base.replace(QRegularExpression(QStringLiteral("[/\\\\:*?\"<>|\\x00-\\x1f]")), QStringLiteral("_"));
-    if (base.isEmpty() || base.startsWith('.')) base = QStringLiteral("Notebook");
-    QString path = m_root + '/' + base;
-    for (int i = 2; QFile::exists(path); i++) path = m_root + '/' + base + QStringLiteral(" (%1)").arg(i);
+void NotesBackend::openFolder(const QString &path) {
+    if (path != m_root && !path.startsWith(m_root + '/')) return;
+    m_dir = path == m_root ? QString() : path.mid(m_root.size() + 1);
+    refresh();
+}
+
+void NotesBackend::upFolder() {
+    if (m_dir.isEmpty()) return;
+    int i = m_dir.lastIndexOf('/');
+    m_dir = i < 0 ? QString() : m_dir.left(i);
+    refresh();
+}
+
+static QString cleanName(QString name, const QString &fallback) {
+    name = name.trimmed();
+    name.replace(QRegularExpression(QStringLiteral("[/\\\\:*?\"<>|\\x00-\\x1f]")), QStringLiteral("_"));
+    if (name.isEmpty() || name.startsWith('.')) name = fallback;
+    return name;
+}
+
+static QString uniquePath(const QString &parent, const QString &base) {
+    QString path = parent + '/' + base;
+    for (int i = 2; QFileInfo::exists(path); i++) path = parent + '/' + base + QStringLiteral(" (%1)").arg(i);
     return path;
+}
+
+void NotesBackend::createFolder(const QString &name) {
+    QString path = uniquePath(currentDir(), cleanName(name, QStringLiteral("New folder")));
+    if (!QDir().mkpath(path)) setStatus(QStringLiteral("Cannot create folder"));
+    refresh();
+}
+
+void NotesBackend::renameItem(const QString &path, const QString &name) {
+    if (!path.startsWith(m_root + '/')) return;
+    if (isNotebookDir(path)) {
+        // a notebook's name is its title; the directory keeps its name
+        Notebook nb;
+        std::string err;
+        if (!load_notebook(path.toStdString(), nb, &err)) return;
+        nb.title = cleanName(name, QString::fromStdString(nb.title)).toStdString();
+        if (!save_notebook(nb, path.toStdString(), &err)) setStatus(QStringLiteral("Cannot rename: %1").arg(QString::fromStdString(err)));
+    } else {
+        QFileInfo fi(path);
+        QString target = cleanName(name, fi.fileName());
+        if (target != fi.fileName() && !QDir(fi.path()).rename(fi.fileName(), QFileInfo(uniquePath(fi.path(), target)).fileName()))
+            setStatus(QStringLiteral("Cannot rename folder"));
+    }
+    refresh();
+}
+
+bool NotesBackend::deleteFolder(const QString &path) {
+    if (!path.startsWith(m_root + '/') || isNotebookDir(path)) return false;
+    // only empty folders: notebooks are never deleted as a side effect
+    if (!QDir(path).isEmpty()) {
+        setStatus(QStringLiteral("Folder is not empty"));
+        return false;
+    }
+    bool ok = QDir().rmdir(path);
+    refresh();
+    return ok;
+}
+
+QVariantList NotesBackend::allFolders() const {
+    // every folder (not notebook) under the root, depth first, for "Move to"
+    QVariantList out;
+    QVariantMap top;
+    top[QStringLiteral("folder")] = m_root;
+    top[QStringLiteral("title")] = QStringLiteral("Notebooks (top level)");
+    top[QStringLiteral("depth")] = 0;
+    out.push_back(top);
+    std::function<void(const QString &, int)> walk = [&](const QString &dir, int depth) {
+        for (const QFileInfo &fi : QDir(dir).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name | QDir::IgnoreCase)) {
+            if (isNotebookDir(fi.filePath())) continue;
+            if (dir == m_root && fi.fileName() == QLatin1String("Export")) continue;
+            QVariantMap m;
+            m[QStringLiteral("folder")] = fi.filePath();
+            m[QStringLiteral("title")] = fi.fileName();
+            m[QStringLiteral("depth")] = depth;
+            out.push_back(m);
+            walk(fi.filePath(), depth + 1);
+        }
+    };
+    walk(m_root, 1);
+    return out;
+}
+
+void NotesBackend::moveItem(const QString &path, const QString &targetDir) {
+    if (!path.startsWith(m_root + '/')) return;
+    if (targetDir != m_root && !targetDir.startsWith(m_root + '/')) return;
+    if (targetDir == path || targetDir.startsWith(path + '/')) {
+        setStatus(QStringLiteral("Cannot move a folder into itself"));
+        return;
+    }
+    QFileInfo fi(path);
+    if (fi.path() == targetDir) return;
+    QString dest = uniquePath(targetDir, fi.fileName());
+    if (!QDir().rename(path, dest)) setStatus(QStringLiteral("Cannot move"));
+    refresh();
+}
+
+QString NotesBackend::folderFor(const QString &title) const {
+    return uniquePath(currentDir(), cleanName(title, QStringLiteral("Notebook")));
 }
 
 void NotesBackend::createNotebook(const QString &title) {
@@ -108,7 +225,7 @@ void NotesBackend::closeNotebook() {
 }
 
 void NotesBackend::deleteNotebook(const QString &folder) {
-    if (!folder.startsWith(m_root + '/')) return;
+    if (!folder.startsWith(m_root + '/') || !isNotebookDir(folder)) return;
     QDir(folder).removeRecursively();
     refresh();
 }

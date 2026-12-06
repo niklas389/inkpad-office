@@ -1,5 +1,6 @@
 import QtQuick
 
+// Notebook library: folders first, then notebooks (newest first).
 Item {
     id: lib
     property string confirmDelete: ""
@@ -9,17 +10,29 @@ Item {
         anchors { left: parent.left; right: parent.right; top: parent.top }
         height: 100
         color: "white"
-        Text {
-            anchors { left: parent.left; leftMargin: 30; verticalCenter: parent.verticalCenter }
-            text: "Notebooks"
-            font.pixelSize: 40
-            font.bold: true
+        Row {
+            anchors { left: parent.left; leftMargin: 16; verticalCenter: parent.verticalCenter }
+            spacing: 12
+            Btn { icon: "prev"; visible: notes.currentFolder !== ""; onClicked: notes.upFolder() }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                width: 560
+                elide: Text.ElideLeft
+                text: notes.currentFolder === "" ? "Notebooks" : notes.currentFolder.split("/").join("  ›  ")
+                font.pixelSize: 38
+                font.bold: true
+            }
         }
         Row {
-            anchors { right: parent.right; rightMargin: 20; verticalCenter: parent.verticalCenter }
-            spacing: 14
-            Btn { text: "+ New notebook"; onClicked: notes.createNotebook("") }
-            Btn { text: "Close app"; onClicked: Qt.quit() }
+            anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
+            spacing: 12
+            Btn { text: "+ Folder"; onClicked: nameDlg.ask("folder", "", "New folder", "New folder") }
+            Btn {
+                text: "+ Notebook"
+                onClicked: nameDlg.ask("notebook", "", "New notebook",
+                                       "Notes " + Qt.formatDateTime(new Date(), "yyyy-MM-dd"))
+            }
+            Btn { text: "Close"; onClicked: Qt.quit() }
         }
         Rectangle { anchors { left: parent.left; right: parent.right; bottom: parent.bottom } height: 2; color: "black" }
     }
@@ -32,34 +45,55 @@ Item {
         boundsBehavior: Flickable.StopAtBounds
         model: notes.notebooks
         delegate: Rectangle {
+            id: row
+            required property var modelData
+            readonly property bool isFolder: modelData.kind === "folder"
             width: list.width
             height: 120
             border.width: 2
             border.color: "black"
             radius: 6
-            Column {
-                anchors { left: parent.left; leftMargin: 24; verticalCenter: parent.verticalCenter; right: actions.left; rightMargin: 12 }
-                spacing: 6
-                Text { text: modelData.title; font.pixelSize: 32; elide: Text.ElideRight; width: parent.width }
-                Text { text: modelData.pages + (modelData.pages === 1 ? " page" : " pages") + "  ·  " + modelData.modified; font.pixelSize: 22; color: "#444444" }
+            Image {
+                id: kindIcon
+                anchors { left: parent.left; leftMargin: 16; verticalCenter: parent.verticalCenter }
+                source: "image://theme/" + (row.isFolder ? "folder" : "notebook")
+                sourceSize: Qt.size(64, 64)
             }
-            MouseArea { anchors.fill: parent; onClicked: notes.openNotebook(modelData.folder) }
+            Column {
+                anchors { left: kindIcon.right; leftMargin: 16; verticalCenter: parent.verticalCenter; right: actions.left; rightMargin: 12 }
+                spacing: 6
+                Text { text: row.modelData.title; font.pixelSize: 32; elide: Text.ElideRight; width: parent.width }
+                Text {
+                    font.pixelSize: 22; color: "#444444"
+                    text: row.isFolder ? (row.modelData.count === 1 ? "1 item" : row.modelData.count + " items")
+                                       : row.modelData.pages + (row.modelData.pages === 1 ? " page" : " pages") + "  ·  " + row.modelData.modified
+                }
+            }
+            MouseArea {
+                anchors.fill: parent
+                onClicked: row.isFolder ? notes.openFolder(row.modelData.folder) : notes.openNotebook(row.modelData.folder)
+            }
             Row {
                 id: actions
                 anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
                 spacing: 10
-                Btn { text: "PDF"; onClicked: notes.exportPdfOf(modelData.folder) }
+                Btn { text: "Rename"; onClicked: nameDlg.ask("rename", row.modelData.folder, "Rename", row.modelData.title) }
+                Btn { text: "Move"; onClicked: moveDlg.open(row.modelData.folder, row.modelData.title) }
+                Btn { text: "PDF"; visible: !row.isFolder; onClicked: notes.exportPdfOf(row.modelData.folder) }
                 Btn {
-                    text: lib.confirmDelete === modelData.folder ? "Really delete?" : "Delete"
-                    active: lib.confirmDelete === modelData.folder
+                    // folders can only be deleted when empty
+                    enabledLook: !row.isFolder || row.modelData.count === 0
+                    text: lib.confirmDelete === row.modelData.folder ? "Really delete?" : "Delete"
+                    active: lib.confirmDelete === row.modelData.folder
                     onClicked: {
-                        if (lib.confirmDelete === modelData.folder) {
+                        if (lib.confirmDelete === row.modelData.folder) {
                             // reset first: deleting destroys this delegate
-                            const f = modelData.folder
+                            const f = row.modelData.folder
+                            const folder = row.isFolder
                             lib.confirmDelete = ""
-                            notes.deleteNotebook(f)
-                        }
-                        else lib.confirmDelete = modelData.folder
+                            if (folder) notes.deleteFolder(f)
+                            else notes.deleteNotebook(f)
+                        } else lib.confirmDelete = row.modelData.folder
                     }
                 }
             }
@@ -67,7 +101,7 @@ Item {
         Text {
             anchors.centerIn: parent
             visible: list.count === 0
-            text: "No notebooks yet.\nTap \"+ New notebook\" to start."
+            text: notes.currentFolder === "" ? "No notebooks yet.\nTap \"+ Notebook\" to start." : "This folder is empty."
             horizontalAlignment: Text.AlignHCenter
             font.pixelSize: 30
             color: "#444444"
@@ -85,4 +119,17 @@ Item {
             color: "#444444"
         }
     }
+
+    NameDialog {
+        id: nameDlg
+        property string action: ""
+        property string target: ""
+        function ask(a, t, title, suggestion) { action = a; target = t; open(title, suggestion) }
+        onAccepted: (text) => {
+            if (action === "folder") notes.createFolder(text)
+            else if (action === "notebook") notes.createNotebook(text)
+            else if (action === "rename") notes.renameItem(target, text)
+        }
+    }
+    MoveDialog { id: moveDlg }
 }

@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""Generate the toolbar icons (48x48 SVG, stroked). Each icon is written in
-black (name.svg) and white (name-w.svg, for active buttons): QtSvg on the
-device has no currentColor support we can rely on."""
+"""Generate the toolbar icons (48x48 SVG, stroked). Fallbacks for the device
+theme icons (see themeicons.cpp), black on transparent."""
 import os
 D = {
  'back':      '<path d="M30 10 L16 24 L30 38"/>',
@@ -24,11 +23,14 @@ D = {
  'export':    '<path d="M12 6 H28 L36 14 V42 H12 Z"/><path d="M24 36 V18 M17 25 L24 18 L31 25"/>',
  'trash':     '<path d="M8 12 H40 M18 12 V7 H30 V12"/><path d="M12 12 L14 42 H34 L36 12"/><path d="M20 18 V36 M28 18 V36"/>',
  'fit':       '<path d="M8 18 V8 H18 M30 8 H40 V18 M40 30 V40 H30 M18 40 H8 V30"/>',
+ 'folder':    '<path d="M6 12 H18 L22 16 H42 V38 H6 Z"/>',
+ 'notebook':  '<path d="M12 6 H32 L38 12 V42 H12 Z"/><path d="M32 6 V12 H38"/>',
+ 'move':      '<path d="M6 12 H18 L22 16 H42 V38 H6 Z"/><path d="M16 27 H32 M26 21 L32 27 L26 33"/>',
  'library':   '<path d="M8 8 H18 V40 H8 Z M22 8 H32 V40 H22 Z"/><path d="M34 10 L42 8 L46 38 L38 40 Z"/>',
 }
 here = os.path.dirname(os.path.abspath(__file__))
 for name, body in D.items():
-    for suffix, col in (('', '#000000'), ('-w', '#ffffff')):
+    for suffix, col in (('', '#000000'),):
         svg = ('<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" fill="none" '
                f'stroke="{col}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">{body}</svg>\n')
         with open(os.path.join(here, name + suffix + '.svg'), 'w') as f: f.write(svg)

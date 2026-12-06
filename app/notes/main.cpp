@@ -4,6 +4,7 @@
 // setuid allowed, libinkview linked at start, explicitly sized root window.
 #include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QGuiApplication>
 #include <QMutex>
 #include <QQmlApplicationEngine>
@@ -172,6 +173,23 @@ int main(int argc, char *argv[]) {
         return 1;
     }
     // Test hooks (used for emulator screenshots): open a notebook, save a screenshot, quit.
+    if (qEnvironmentVariableIsSet("INKNOTES_LIBTEST")) {
+        // library self-test: folders, move, rename, delete rules
+        const QString root = backend.rootDir();
+        backend.createFolder(QStringLiteral("Uni"));
+        backend.createFolder(QStringLiteral("Uni"));             // -> "Uni (2)"
+        backend.openFolder(root + QStringLiteral("/Uni"));
+        backend.createFolder(QStringLiteral("Maths"));
+        backend.createNotebook(QStringLiteral("Lecture 1"));    // inside Uni
+        backend.closeNotebook();
+        backend.moveItem(root + QStringLiteral("/demo"), root + QStringLiteral("/Uni/Maths"));
+        backend.moveItem(root + QStringLiteral("/Uni"), root + QStringLiteral("/Uni/Maths"));  // refused
+        backend.renameItem(root + QStringLiteral("/Uni (2)"), QStringLiteral("Work"));
+        qInfo() << "libtest: delete non-empty" << backend.deleteFolder(root + QStringLiteral("/Uni/Maths"));
+        qInfo() << "libtest: Uni items" << backend.notebooks().size() << "folders total" << backend.allFolders().size();
+        qInfo() << "libtest: demo moved" << QFile::exists(root + QStringLiteral("/Uni/Maths/demo/notebook.json"))
+                << "Work" << QDir(root + QStringLiteral("/Work")).exists();
+    }
     if (qEnvironmentVariableIsSet("INKNOTES_OPEN")) backend.openNotebook(qEnvironmentVariable("INKNOTES_OPEN"));
     if (qEnvironmentVariableIsSet("INKNOTES_SELFTEST")) {
         // draw a zigzag with synthetic mouse events, then lasso part of it and move it

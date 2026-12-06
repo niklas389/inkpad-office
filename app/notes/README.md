@@ -22,6 +22,7 @@ Log: `inkpad-office/notes.log`.
 - Templates: blank, lined, lined with both margins, dot grid, grid, Cornell, weekly planner (labels from a small built-in stroke font), each with small/medium/large spacing (45/60/80 units).
 - Icons: taken at runtime from the device theme (InkView `GetResource`, names from Line.pbt, see `themeicons.cpp`), so they match the stock apps; active = white icon on a black disc like the stock tools. `icons/make-icons.py` writes thin SVG fallbacks (emulator, missing names, fineliner).
 - Bottom inset: the PocketBook status bar covers the bottom of the window (136 px on the InkPad One); the UI keeps clear of InkView `PanelHeight()` (136 if it reports 0; `INKNOTES_PANEL` overrides).
+- Library folders: any directory under `Notes/` without `notebook.json` is a folder (top-level `Export/` excluded). Folders first, then notebooks; create, rename (notebook = title, folder = directory), move (into any folder, not into itself), delete (folders only when empty). Names come from a QML TextInput that asks the PocketBook keyboard (`Qt.inputMethod.show()`); `INKNOTES_LIBTEST=1` exercises the operations.
 - Crash reports: on a fatal signal, `notes.log` gets the fault address, PC, LR and code pointers from the stack as `module+offset` (the binary exports its symbols for this).
 
 ## Build

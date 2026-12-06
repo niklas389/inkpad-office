@@ -5,47 +5,31 @@
     <file>qml/Editor.qml</file>
     <file>qml/Btn.qml</file>
     <file>qml/TemplatePicker.qml</file>
-    <file>icons/addpage-w.svg</file>
+    <file>qml/NameDialog.qml</file>
+    <file>qml/MoveDialog.qml</file>
     <file>icons/addpage.svg</file>
-    <file>icons/back-w.svg</file>
     <file>icons/back.svg</file>
-    <file>icons/ballpoint-w.svg</file>
     <file>icons/ballpoint.svg</file>
-    <file>icons/calligraphy-w.svg</file>
     <file>icons/calligraphy.svg</file>
-    <file>icons/erase-w.svg</file>
     <file>icons/erase.svg</file>
-    <file>icons/erasearea-w.svg</file>
     <file>icons/erasearea.svg</file>
-    <file>icons/export-w.svg</file>
     <file>icons/export.svg</file>
-    <file>icons/fineliner-w.svg</file>
     <file>icons/fineliner.svg</file>
-    <file>icons/fit-w.svg</file>
     <file>icons/fit.svg</file>
-    <file>icons/highlighter-w.svg</file>
+    <file>icons/folder.svg</file>
     <file>icons/highlighter.svg</file>
-    <file>icons/lasso-w.svg</file>
     <file>icons/lasso.svg</file>
-    <file>icons/library-w.svg</file>
     <file>icons/library.svg</file>
-    <file>icons/marker-w.svg</file>
     <file>icons/marker.svg</file>
-    <file>icons/next-w.svg</file>
+    <file>icons/move.svg</file>
     <file>icons/next.svg</file>
-    <file>icons/pencil-w.svg</file>
+    <file>icons/notebook.svg</file>
     <file>icons/pencil.svg</file>
-    <file>icons/prev-w.svg</file>
     <file>icons/prev.svg</file>
-    <file>icons/redo-w.svg</file>
     <file>icons/redo.svg</file>
-    <file>icons/refresh-w.svg</file>
     <file>icons/refresh.svg</file>
-    <file>icons/template-w.svg</file>
     <file>icons/template.svg</file>
-    <file>icons/trash-w.svg</file>
     <file>icons/trash.svg</file>
-    <file>icons/undo-w.svg</file>
     <file>icons/undo.svg</file>
   </qresource>
 </RCC>

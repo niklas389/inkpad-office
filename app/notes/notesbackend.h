@@ -27,6 +27,7 @@ class NotesBackend : public QObject {
     Q_PROPERTY(bool hasClipboard READ hasClipboard NOTIFY selectionChanged)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
     Q_PROPERTY(QString rootDir READ rootDir CONSTANT)
+    Q_PROPERTY(QString currentFolder READ currentFolder NOTIFY notebooksChanged)  // relative to rootDir, "" = top
 
 public:
     explicit NotesBackend(QObject *parent = nullptr);
@@ -49,6 +50,7 @@ public:
     bool hasClipboard() const { return !m_clip.empty(); }
     QString status() const { return m_status; }
     QString rootDir() const { return m_root; }
+    QString currentFolder() const { return m_dir; }
 
     void setTool(const QString &t);
     void setMode(const QString &m);
@@ -59,6 +61,13 @@ public:
     Q_INVOKABLE void openNotebook(const QString &folder);
     Q_INVOKABLE void closeNotebook();
     Q_INVOKABLE void deleteNotebook(const QString &folder);
+    Q_INVOKABLE void openFolder(const QString &path);
+    Q_INVOKABLE void upFolder();
+    Q_INVOKABLE void createFolder(const QString &name);
+    Q_INVOKABLE void renameItem(const QString &path, const QString &name);
+    Q_INVOKABLE bool deleteFolder(const QString &path);   // empty folders only
+    Q_INVOKABLE QVariantList allFolders() const;
+    Q_INVOKABLE void moveItem(const QString &path, const QString &targetDir);
     Q_INVOKABLE QString exportPdf();
     Q_INVOKABLE QString exportPdfOf(const QString &folder);
     Q_INVOKABLE void nextPage();
@@ -101,8 +110,11 @@ private:
     void setStatus(const QString &s);
     void save();
     QString folderFor(const QString &title) const;
+    QString currentDir() const;
+    static bool isNotebookDir(const QString &path);
 
     QString m_root;
+    QString m_dir;  // current library folder, relative to m_root
     QVariantList m_list;
     QString m_folder;
     std::unique_ptr<inkcore::Notebook> m_nb;

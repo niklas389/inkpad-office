@@ -38,6 +38,9 @@ static const QHash<QString, QStringList> &themeNames() {
         {"template", {"note_template"}},
         {"export", {"ctrl_panel_new_notes_export"}},
         {"trash", {"trash"}},
+        {"folder", {"folder_s"}},
+        {"notebook", {"notepad_note"}},
+        {"move", {"folder_open"}},
     };
     return m;
 }
