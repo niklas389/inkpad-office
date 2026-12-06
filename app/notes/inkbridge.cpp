@@ -10,6 +10,7 @@ extern "C" {
 void FillArea(int x, int y, int w, int h, int color);
 void DynamicUpdateBW(int x, int y, int w, int h);
 void FullUpdate(void);
+int PanelHeight(void);
 void *GetLastTouchSection(unsigned int index);
 unsigned int GetTouchContainerLength(unsigned int index);
 int ScreenWidth(void);
@@ -141,6 +142,17 @@ const Framebuffer *framebuffer() {
 }
 
 void mark(int x, int y, int w, int h) { grow(x, y, w, h); }
+
+int panel_height() {
+    if (qEnvironmentVariableIsSet("INKNOTES_PANEL")) return qEnvironmentVariableIntValue("INKNOTES_PANEL");
+    if (!available()) return 0;
+    int h = PanelHeight();
+    // the PocketBook status bar covers the bottom of every app window; the
+    // launcher measured 136 px on the InkPad One
+    int used = h > 0 && h < 400 ? h : 136;
+    qInfo("inkbridge: PanelHeight() = %d, bottom inset %d", h, used);
+    return used;
+}
 
 void full_update() {
     if (!available()) return;

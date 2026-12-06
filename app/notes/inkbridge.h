@@ -26,7 +26,8 @@ PenInfo penAt(float sx, float sy, float maxDist = 60);
 void draw_segment(int x0, int y0, int x1, int y1, int width);
 void draw_white_box(int x, int y, int w, int h);  // erase feedback
 void flush();
-void full_update();                 // full refresh of the panel (clears ghosting)
+void full_update();
+int panel_height();                 // PocketBook status bar height at the bottom (0 off-device)                 // full refresh of the panel (clears ghosting)
 // Direct access to the InkView screen buffer (8-bit grey), for fast updates
 // of rendered content. Returns nullptr if the canvas does not look as expected.
 struct Framebuffer { unsigned char *addr; int width, height, stride; };

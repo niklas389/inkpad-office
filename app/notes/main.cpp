@@ -159,6 +159,7 @@ int main(int argc, char *argv[]) {
 
     QQmlApplicationEngine engine;
     engine.addImportPath(QStringLiteral("/ebrmain/qml"));
+    engine.rootContext()->setContextProperty(QStringLiteral("panelHeight"), inkbridge::panel_height());
     engine.rootContext()->setContextProperty(QStringLiteral("notes"), &backend);
     QObject::connect(&engine, &QQmlApplicationEngine::warnings, [](const QList<QQmlError> &w) {
         for (const auto &e : w) qWarning().noquote() << "qml:" << e.toString();

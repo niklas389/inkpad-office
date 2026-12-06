@@ -10,12 +10,13 @@ Window {
     color: "white"
     title: "InkPad Notes"
 
+    // the PocketBook status bar covers the bottom panelHeight pixels
     Library {
-        anchors.fill: parent
+        anchors { fill: parent; bottomMargin: panelHeight }
         visible: !notes.isOpen
     }
     Editor {
-        anchors.fill: parent
+        anchors { fill: parent; bottomMargin: panelHeight }
         visible: notes.isOpen
     }
 }
