@@ -29,6 +29,14 @@ M1 content: bottom dock, app grid, "All apps" page, KOReader "continue reading" 
 
 If the dock is still covered by the status bar, set `"bottom_inset"` (pixels) in `system/config/inkpad-launcher.json`.
 
+## On the device (M2)
+
+- Menu (⋮, top right): "Show or hide apps" opens All apps with hidden apps struck through; tap an app to hide or show it. Holding an app on the All apps page does the same. The change is written to `hidden` in the config file.
+- "Reload configuration" reads the config file again. "Restart launcher" exits; the system starts the launcher again within a few seconds, which also loads a newly copied binary.
+- `boot_app` in the config starts that app at boot. If it is not running 10 s later, it is started once more; if that fails too, the launcher shows a notice. An app you close yourself is not restarted.
+- The home page is a grid set by `home` in the config (see `config/inkpad-launcher.json.example`).
+- `launcher.log` is recreated within a second if it is deleted.
+
 ## Build
 
 ```sh

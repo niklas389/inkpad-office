@@ -19,6 +19,9 @@
 #include <QScreen>
 #include <QTimer>
 
+#include <functional>
+#include <memory>
+
 #include <cerrno>
 #include <csignal>
 #include <cstring>
@@ -169,7 +172,17 @@ int main(int argc, char *argv[])
         qInfo() << "kmsg: cannot open:" << strerror(errno);
     // M1.6: read the whole ring buffer (from boot), not only new records.
     auto *mirror = new QTimer(&app);
-    QObject::connect(mirror, &QTimer::timeout, [tlogCopy, kmsg] {
+    QObject::connect(mirror, &QTimer::timeout, [tlogCopy, kmsg, logPath] {
+        // Recreate the log if it was deleted while the launcher runs.
+        if (!QFileInfo::exists(logPath)) {
+            const int lfd = open(logPath.toLocal8Bit().constData(), O_WRONLY | O_CREAT | O_APPEND, 0644);
+            if (lfd >= 0) {
+                dup2(lfd, STDOUT_FILENO);
+                dup2(lfd, STDERR_FILENO);
+                close(lfd);
+                qInfo() << "---- log recreated";
+            }
+        }
         static qint64 offset = -1;
         QFile src(QStringLiteral("/tmp/monitor.tlog"));
         if (src.open(QIODevice::ReadOnly)) {
@@ -232,6 +245,14 @@ int main(int argc, char *argv[])
         execStock(argv, "QML failed to load");
 
     // Back in front (Home key, an app closed): re-read KOReader's last book and the config.
+    // Restart (menu): leave cleanly; monitor restarts the home task (TASK_AUTORESTART),
+    // which also picks up a new binary. Not counted by the crash guard.
+    QObject::connect(&launcher, &Launcher::restartRequested, &app, [startsFile] {
+        qInfo() << "restart requested";
+        QFile::remove(startsFile);
+        QCoreApplication::exit(0);
+    });
+
     QObject::connect(&app, &QGuiApplication::applicationStateChanged, &launcher,
                      [&launcher](Qt::ApplicationState s) {
                          qInfo() << "application state" << int(s);
@@ -264,6 +285,32 @@ int main(int argc, char *argv[])
         iv_ipc_cmd(0x600, 0);
         qInfo() << "MSG_START_SERVICES sent";
     });
+
+    // Boot app (M2): only on the boot start (monitor passes -i). One retry if it is not
+    // running 10 s after the start (crashed or failed at once), then a notice. An app the
+    // user closes later is not restarted: the check runs once per attempt.
+    if (args.contains(QStringLiteral("-i")) && !launcher.bootApp().isEmpty()) {
+        const QString id = launcher.bootApp();
+        auto attempt = std::make_shared<std::function<void(int)>>();
+        *attempt = [&launcher, &app, id, attempt](int n) {
+            qInfo() << "boot app" << id << "attempt" << n;
+            launcher.launch(id);
+            QTimer::singleShot(10000, &app, [&launcher, id, attempt, n] {
+                if (launcher.isRunning(id)) {
+                    qInfo() << "boot app running";
+                    return;
+                }
+                if (n < 2) {
+                    (*attempt)(n + 1);
+                    return;
+                }
+                qWarning() << "boot app did not start";
+                launcher.notify(QStringLiteral("%1 did not start at boot (tried twice)")
+                                    .arg(launcher.title(id).isEmpty() ? id : launcher.title(id)));
+            });
+        };
+        QTimer::singleShot(2000, &app, [attempt] { (*attempt)(1); });
+    }
 #endif
 
     const int rc = app.exec();

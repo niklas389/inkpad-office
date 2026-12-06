@@ -17,6 +17,14 @@ class Launcher : public QObject
     Q_PROPERTY(bool showContinueReading READ showContinueReading NOTIFY changed)
     Q_PROPERTY(int calendarDays READ calendarDays NOTIFY changed)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
+    // Home page grid (M2): columns x rows cells; items carry col,row,cols,rows and either
+    // "widget" (continue_reading, calendar, tasks) or an app entry ("id","title").
+    Q_PROPERTY(int homeColumns READ homeColumns NOTIFY changed)
+    Q_PROPERTY(int homeRows READ homeRows NOTIFY changed)
+    Q_PROPERTY(QVariantList homeItems READ homeItems NOTIFY changed)
+    Q_PROPERTY(bool showDate READ showDate NOTIFY changed)
+    // All apps including hidden ones; each entry has "hidden".
+    Q_PROPERTY(QVariantList allAppsWithHidden READ allAppsWithHidden NOTIFY changed)
 
 public:
     explicit Launcher(QString configPath, QString root, QObject *parent = nullptr);
@@ -30,16 +38,28 @@ public:
     int calendarDays() const { return m_calendarDays; }
     QString status() const { return m_status; }
     int bottomInset() const { return m_bottomInset; }   // -1 = automatic
+    int homeColumns() const { return m_homeColumns; }
+    int homeRows() const { return m_homeRows; }
+    QVariantList homeItems() const { return m_homeItems; }
+    bool showDate() const { return m_showDate; }
+    QVariantList allAppsWithHidden() const { return m_allAppsWithHidden; }
+    QString bootApp() const { return m_bootApp; }        // app started at boot, empty = none
 
     Q_INVOKABLE void reload();               // config and app list
     Q_INVOKABLE void refreshReading();       // KOReader last book
     Q_INVOKABLE void launch(const QString &id);
     Q_INVOKABLE void openLastBook();
+    Q_INVOKABLE bool setHidden(const QString &id, bool hidden);   // writes the config file
+    Q_INVOKABLE bool isRunning(const QString &id) const;   // app has a task
+    Q_INVOKABLE void notify(const QString &s) { setStatus(s); }
+    QString title(const QString &id) const { return m_apps.value(id).value("title").toString(); }
+    Q_INVOKABLE void requestRestart() { emit restartRequested(); }
 
 signals:
     void changed();
     void readingChanged();
     void statusChanged();
+    void restartRequested();
 
 private:
     QVariantMap appEntry(const QString &id) const;
@@ -55,6 +75,10 @@ private:
     bool m_showReading = true;
     int m_calendarDays = 1;
     int m_bottomInset = -1;
+    int m_homeColumns = 4, m_homeRows = 6;
+    QVariantList m_homeItems, m_allAppsWithHidden;
+    bool m_showDate = false;
+    QString m_bootApp;
     QVariantMap m_reading;
     QString m_status;
 };

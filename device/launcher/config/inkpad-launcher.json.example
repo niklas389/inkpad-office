@@ -1,14 +1,24 @@
 {
-    "_comment": "Copy to system/config/inkpad-launcher.json. Every key is optional. IDs: koreader, planner, apps (All apps page), pb.settings, pb.library, pb.browser, pb.gallery, pb.calendar, pb.notes, pb.dictionary, pb.calc, pb.music, pb.audiobooks, pb.chess, pb.sudoku, user.<name> for every <name>.app in applications/, and your own entries under apps. bottom_inset: pixels kept free at the bottom for the status bar, -1 = automatic.",
+    "_comment": "Copy to system/config/inkpad-launcher.json. Every key is optional. IDs: koreader, planner, apps (All apps page), pb.settings, pb.library, pb.browser, pb.gallery, pb.calendar, pb.notes, pb.dictionary, pb.calc, pb.music, pb.audiobooks, pb.chess, pb.sudoku, user.<name> for every <name>.app in applications/, and your own entries under apps. home: grid of columns x rows cells; each item is a widget (continue_reading, calendar, tasks) or an app, placed at col,row (from 0) and spanning cols x rows cells. Without home, the default layout is used. boot_app: app started at boot (one retry if it fails within 10 s). show_date: date at the top (the status bar already shows the time). bottom_inset: pixels kept free at the bottom for the status bar, -1 = automatic. hidden: apps left out of All apps (also editable on the device: menu > Show or hide apps).",
     "dock": ["koreader", "planner", "pb.settings", "apps"],
-    "grid": {
+    "home": {
         "columns": 4,
-        "apps": ["pb.library", "pb.browser", "pb.gallery", "pb.dictionary"]
+        "rows": 6,
+        "items": [
+            { "widget": "continue_reading", "col": 0, "row": 0, "cols": 4, "rows": 1 },
+            { "widget": "calendar",         "col": 0, "row": 1, "cols": 2, "rows": 2 },
+            { "widget": "tasks",            "col": 2, "row": 1, "cols": 2, "rows": 2 },
+            { "app": "pb.library",          "col": 0, "row": 3 },
+            { "app": "pb.browser",          "col": 1, "row": 3 },
+            { "app": "pb.gallery",          "col": 2, "row": 3 },
+            { "app": "pb.dictionary",       "col": 3, "row": 3 }
+        ]
     },
     "widgets": {
-        "continue_reading": true,
         "calendar_days": 1
     },
+    "boot_app": "",
+    "show_date": false,
     "bottom_inset": -1,
     "hidden": ["pb.chess", "pb.sudoku"],
     "apps": {

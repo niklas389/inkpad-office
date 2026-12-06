@@ -2,5 +2,7 @@
     <qresource prefix="/launcher">
         <file alias="Main.qml">qml/Main.qml</file>
         <file alias="Tile.qml">qml/Tile.qml</file>
+        <file alias="ReadingCard.qml">qml/ReadingCard.qml</file>
+        <file alias="PlaceholderWidget.qml">qml/PlaceholderWidget.qml</file>
     </qresource>
 </RCC>

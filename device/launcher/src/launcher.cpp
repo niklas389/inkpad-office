@@ -9,6 +9,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
+#include <QSaveFile>
 
 namespace {
 
@@ -178,6 +179,8 @@ void Launcher::reload()
     m_bottomInset = cfg.value("bottom_inset").toInt(-1);
 
     const QStringList hidden = toStringList(cfg.value("hidden"), {});
+    m_showDate = cfg.value("show_date").toBool(false);
+    m_bootApp = cfg.value("boot_app").toString();
 
     auto build = [this](const QStringList &ids) {
         QVariantList out;
@@ -195,6 +198,75 @@ void Launcher::reload()
         if (!a.value("special").toBool() && !hidden.contains(a.value("id").toString()))
             all << a.value("id").toString();
     m_allApps = build(all);
+    QStringList everything;
+    for (const auto &a : std::as_const(m_apps))
+        if (!a.value("special").toBool())
+            everything << a.value("id").toString();
+    m_allAppsWithHidden.clear();
+    for (const QVariant &v : build(everything)) {
+        QVariantMap e = v.toMap();
+        e.insert("hidden", hidden.contains(e.value("id").toString()));
+        m_allAppsWithHidden << e;
+    }
+    auto byTitle = [](const QVariant &a, const QVariant &b) {
+        return a.toMap().value("title").toString().compare(b.toMap().value("title").toString(),
+                                                           Qt::CaseInsensitive) < 0;
+    };
+    std::sort(m_allAppsWithHidden.begin(), m_allAppsWithHidden.end(), byTitle);
+
+    // Home page layout. "home": {"columns", "rows", "items": [{"widget"|"app", "col", "row",
+    // "cols", "rows"}]}. Without it, the old keys (widgets, grid) give the default layout.
+    const QJsonObject home = cfg.value("home").toObject();
+    m_homeItems.clear();
+    auto place = [this](QVariantMap e, int col, int row, int cols, int rows) {
+        col = qBound(0, col, m_homeColumns - 1);
+        row = qBound(0, row, m_homeRows - 1);
+        e.insert("col", col);
+        e.insert("row", row);
+        e.insert("cols", qBound(1, cols, m_homeColumns - col));
+        e.insert("rows", qBound(1, rows, m_homeRows - row));
+        m_homeItems << e;
+    };
+    if (home.contains("items")) {
+        m_homeColumns = qBound(1, home.value("columns").toInt(4), 8);
+        m_homeRows = qBound(1, home.value("rows").toInt(6), 12);
+        for (const auto &v : home.value("items").toArray()) {
+            const QJsonObject o = v.toObject();
+            QVariantMap e;
+            if (o.contains("widget")) {
+                const QString w = o.value("widget").toString();
+                if (w != QLatin1String("continue_reading") && w != QLatin1String("calendar")
+                    && w != QLatin1String("tasks")) {
+                    qWarning() << "unknown widget" << w;
+                    continue;
+                }
+                e.insert("widget", w);
+            } else {
+                e = appEntry(o.value("app").toString());
+                if (e.isEmpty())
+                    continue;
+            }
+            place(e, o.value("col").toInt(), o.value("row").toInt(),
+                  o.value("cols").toInt(1), o.value("rows").toInt(1));
+        }
+    } else {
+        m_homeColumns = m_columns;
+        m_homeRows = 6;
+        int row = 0;
+        if (m_showReading)
+            place({{"widget", "continue_reading"}}, 0, row++, m_homeColumns, 1);
+        const int half = m_homeColumns / 2;
+        place({{"widget", "calendar"}}, 0, row, qMax(1, half), 2);
+        place({{"widget", "tasks"}}, qMax(1, half), row, m_homeColumns - qMax(1, half), 2);
+        row += 2;
+        int i = 0;
+        for (const QVariant &v : std::as_const(m_grid)) {
+            if (row + i / m_homeColumns >= m_homeRows)
+                break;
+            place(v.toMap(), i % m_homeColumns, row + i / m_homeColumns, 1, 1);
+            ++i;
+        }
+    }
     std::sort(m_allApps.begin(), m_allApps.end(), [](const QVariant &a, const QVariant &b) {
         return a.toMap().value("title").toString().compare(b.toMap().value("title").toString(),
                                                            Qt::CaseInsensitive) < 0;
@@ -317,8 +389,57 @@ void Launcher::startApp(const QString &path, const QStringList &args, const QStr
     setStatus(QStringLiteral("Starting %1").arg(title));
 }
 
+bool Launcher::isRunning(const QString &id) const
+{
+#ifdef INKPAD_DEVICE
+    const QString path = m_apps.value(id).value("path").toString();
+    if (path.isEmpty())
+        return false;
+    return FindTaskByAppName(QFileInfo(path).fileName().toLocal8Bit().constData()) >= 0;
+#else
+    Q_UNUSED(id);
+    return false;
+#endif
+}
+
 void Launcher::setStatus(const QString &s)
 {
     m_status = s;
     emit statusChanged();
+}
+
+// Adds or removes id in the config's "hidden" list and rewrites the file. Other keys
+// are kept; JSON formatting is not.
+bool Launcher::setHidden(const QString &id, bool hidden)
+{
+    QJsonObject cfg;
+    QFile in(dev(m_configPath));
+    if (in.open(QIODevice::ReadOnly)) {
+        QJsonParseError err;
+        const auto doc = QJsonDocument::fromJson(in.readAll(), &err);
+        if (!doc.isObject() && in.size() > 0) {
+            setStatus(QStringLiteral("Config file is invalid; not changed"));
+            return false;
+        }
+        cfg = doc.object();
+        in.close();
+    }
+    QStringList list = toStringList(cfg.value("hidden"), {});
+    list.removeAll(id);
+    if (hidden)
+        list << id;
+    cfg.insert("hidden", QJsonArray::fromStringList(list));
+    QSaveFile out(dev(m_configPath));
+    if (!out.open(QIODevice::WriteOnly)) {
+        setStatus(QStringLiteral("Cannot write config: %1").arg(out.errorString()));
+        return false;
+    }
+    out.write(QJsonDocument(cfg).toJson(QJsonDocument::Indented));
+    if (!out.commit()) {
+        setStatus(QStringLiteral("Cannot write config: %1").arg(out.errorString()));
+        return false;
+    }
+    qInfo() << (hidden ? "hidden" : "shown") << id;
+    reload();
+    return true;
 }
