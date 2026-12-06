@@ -172,7 +172,7 @@ void CalendarStore::refresh()
                     out.write(body);
                     out.commit();
                 }
-                s.fetchedAt = QFileInfo(s.cacheFile).lastModified(); // LAUNCHER: see reloadIfChanged
+                s.fetchedAt = QFileInfo(s.cacheFile).lastModified(); // see reloadIfChanged
             }
             if (--m_pending == 0)
                 finishRefresh();

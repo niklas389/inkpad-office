@@ -56,7 +56,7 @@ public:
     Q_INVOKABLE void remove(const QString &taskId);
     Q_INVOKABLE void sync();
 
-    // LAUNCHER: the launcher and the planner share cache/tasks.json. Reload it when the
+    // The launcher and the planner share cache/tasks.json. Reload it when the
     // other program changed it (call before showing or changing tasks), and let the
     // launcher switch the periodic sync off while another app is in front.
     Q_INVOKABLE void reloadIfChanged();
@@ -115,7 +115,8 @@ private:
     QDateTime m_lastSync;
     bool m_busy = false;
     int m_revision = 0;
-    mutable QDateTime m_fileStamp; // LAUNCHER: mtime of tasks.json at last load/save
+    mutable QDateTime m_fileStamp; // mtime and size of tasks.json at last load/save
+    mutable qint64 m_fileSize = -1;
     // Sync state
     QStringList m_pullQueue;
     QStringList m_conflicts;

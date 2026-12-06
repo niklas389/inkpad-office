@@ -500,6 +500,22 @@ void Launcher::launch(const QString &id)
     startApp(e.value("path").toString(), e.value("args").toStringList(), e.value("title").toString());
 }
 
+void Launcher::openPlanner(const QString &view, const QDate &date)
+{
+    const QVariantMap e = appEntry(QStringLiteral("planner"));
+    if (e.isEmpty())
+        return;
+    if (isRunning(QStringLiteral("planner"))) {
+        // Arguments would not reach a running planner (it is only brought to the front).
+        launch(QStringLiteral("planner"));
+        return;
+    }
+    QStringList args{QStringLiteral("--view"), view};
+    if (date.isValid())
+        args << QStringLiteral("--date") << date.toString(Qt::ISODate);
+    startApp(e.value("path").toString(), args, e.value("title").toString());
+}
+
 void Launcher::openLastBook()
 {
     const QString book = m_reading.value("path").toString();

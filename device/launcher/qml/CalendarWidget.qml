@@ -123,7 +123,7 @@ Rectangle {
                                 color: parent.past ? "#888" : "black"
                                 wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
                             }
-                            MouseArea { anchors.fill: parent; onClicked: launcher.launch("planner") }
+                            MouseArea { anchors.fill: parent; onClicked: launcher.openPlanner("day", section.sectionDay) }
                         }
                     }
                 }

@@ -57,7 +57,8 @@ calendars (`[proton]`, `[calendar1]`...) and the task server (`[caldav]`) there 
 - The Planner and the launcher share `cache/tasks.json`; each reloads it when the other
   changed it before it changes a task.
 - The calendar/task code is a copy of the Planner's (`src/planner/`, from branch
-  `claude/project-thread-lfjiiz`); lines marked `LAUNCHER:` are the only changes.
+  `claude/project-thread-lfjiiz`, commit 968cb10), unchanged; copy it again after changes there.
+- Tapping an event opens the Planner on that day (`--view day --date`), a task on its task list. A Planner that is already running is only brought to the front, on the page it showed.
 
 ## Build
 

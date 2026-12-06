@@ -214,8 +214,9 @@ void TaskStore::reloadIfChanged()
 {
     if (m_busy)
         return;
-    const QDateTime stamp = QFileInfo(m_dir + QStringLiteral("/cache/tasks.json")).lastModified();
-    if (stamp == m_fileStamp)
+    // mtime and size: on FAT storage mtime has a 2-second resolution.
+    const QFileInfo fi(m_dir + QStringLiteral("/cache/tasks.json"));
+    if (fi.lastModified() == m_fileStamp && fi.size() == m_fileSize)
         return;
     m_lists.clear();
     m_tasks.clear();
@@ -227,6 +228,7 @@ void TaskStore::load()
 {
     QFile f(m_dir + QStringLiteral("/cache/tasks.json"));
     m_fileStamp = QFileInfo(f).lastModified();
+    m_fileSize = QFileInfo(f).size();
     if (!f.open(QIODevice::ReadOnly))
         return;
     const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
@@ -274,6 +276,7 @@ void TaskStore::save() const
         f.commit();
     }
     m_fileStamp = QFileInfo(f.fileName()).lastModified();
+    m_fileSize = QFileInfo(f.fileName()).size();
 }
 
 // ---------- parsing and queries ----------
@@ -401,6 +404,7 @@ TaskStore::Task *TaskStore::find(const QString &id)
 
 QString TaskStore::add(const QString &listId, const QString &title, const QVariant &dueValue)
 {
+    reloadIfChanged();
     const QDate due = dueValue.toDate();
     if (title.trimmed().isEmpty() || listId.isEmpty())
         return {};
@@ -464,6 +468,7 @@ void TaskStore::setCompleted(const QString &taskId, bool completed)
 void TaskStore::update(const QString &taskId, const QString &title, const QString &notes,
                        const QVariant &dueValue)
 {
+    reloadIfChanged();
     const QDate due = dueValue.toDate();
     Task *t = find(taskId);
     if (!t)
@@ -497,6 +502,7 @@ void TaskStore::update(const QString &taskId, const QString &title, const QStrin
 
 void TaskStore::remove(const QString &taskId)
 {
+    reloadIfChanged();
     Task *t = find(taskId);
     if (!t)
         return;

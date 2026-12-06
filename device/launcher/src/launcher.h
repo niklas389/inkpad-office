@@ -5,6 +5,7 @@
 #include <QImage>
 #include <QJsonObject>
 #include <QMutex>
+#include <QDate>
 #include <QObject>
 #include <QVariantList>
 #include <QVariantMap>
@@ -64,6 +65,8 @@ public:
     Q_INVOKABLE void refreshReading();       // KOReader last book
     Q_INVOKABLE void launch(const QString &id);
     Q_INVOKABLE void openLastBook();
+    // Planner on a view (day|week|month|tasks) and date; a running planner is only brought to the front.
+    Q_INVOKABLE void openPlanner(const QString &view, const QDate &date);
     Q_INVOKABLE bool setHidden(const QString &id, bool hidden);   // writes the config file
     Q_INVOKABLE bool setBootApp(const QString &id);               // "" = none
     Q_INVOKABLE bool setCalendarDays(int days);                   // 1, 2 or 7
