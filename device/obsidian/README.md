@@ -45,6 +45,35 @@ whether handwriting (FineNotes) can feel immediate.
 `applications/obsidian/logs/`. The bridge logs to
 `inkpad-office/obsidian-bridge.log`. Settings: `bridge.ini.example`.
 
+## Direct version (fewer layers)
+
+`obsidian-direct.app` is the same InkView app with a small display server
+(Wayland compositor, `bridge/wlc.c`) built in. Obsidian connects to it directly:
+
+```
+first version:   InkView app <-> agent <-> X server (Xvfb) / DevTools <-> Obsidian
+direct version:  InkView app (display server) <-> Obsidian
+```
+
+* Obsidian draws into shared memory that the app reads; no virtual X screen.
+* Pen (with pressure, tablet protocol), fingers (multi-touch) and keys go from
+  the app straight to Obsidian as real input devices. Dialogs, dropdown lists
+  and second windows need no special handling.
+* The agent only remains for two read-only things: where the FineNotes pages
+  are (for live ink) and when a stroke was saved. Without it everything else
+  still works.
+* Obsidian starts when the app opens and is asked to close when the app exits;
+  the home gesture leaves both running.
+
+Start with `sh env.sh stop; sh env.sh start direct` (or `OBS_MODE=direct` in
+`env.conf`) and open "obsidian-direct" from the Apps list. Needs
+`lib/libwayland-server.so.0` (32-bit ARM, from Debian, MIT licence; fetched by
+`bridge/get-wayland.sh`) and `session-direct.sh` in the storage folder.
+
+Host test: `make -C bridge sim-direct` (fake InkView) or `make -C bridge wltest`
+(display server alone), then start Obsidian with `--ozone-platform=wayland
+--disable-gpu` and `WAYLAND_DISPLAY` set to the socket.
+
 ## Updating Obsidian
 
 Obsidian's own updater (new `obsidian-x.y.z.asar` in its profile) works as on

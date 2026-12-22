@@ -88,7 +88,17 @@ start)
     [ -f "$APP/env.conf" ] && . "$APP/env.conf"
     export OBS_W OBS_H OBS_SCALE OBS_FLAGS
     TZ=$(cat /etc/timezone 2>/dev/null); [ -n "$TZ" ] && export TZ
-    setsid chroot "$M" /bin/sh /opt/inkpad/session.sh >>"$LOG" 2>&1 </dev/null &
+    # "start direct" (or OBS_MODE=direct in env.conf): the InkPad app
+    # obsidian-direct.app is the display server itself; otherwise the first
+    # version with a virtual X screen and obsidian.app
+    [ -n "$2" ] && OBS_MODE=$2
+    if [ "$OBS_MODE" = direct ]; then
+        [ -f "$APP/session-direct.sh" ] || { say "session-direct.sh is missing in $APP"; exit 1; }
+        say "mode: direct (open Obsidian direct from the Apps list)"
+        setsid chroot "$M" /bin/sh /ext/session-direct.sh >>"$LOG" 2>&1 </dev/null &
+    else
+        setsid chroot "$M" /bin/sh /opt/inkpad/session.sh >>"$LOG" 2>&1 </dev/null &
+    fi
     i=0
     while [ ! -S "$RUN/bridge.sock" ] && [ $i -lt 40 ]; do sleep 0.5; i=$((i + 1)); done
     if [ -S "$RUN/bridge.sock" ]; then say "running. Open Obsidian from the Apps list."; else say "the agent did not start, see $RUN and env.log"; fi

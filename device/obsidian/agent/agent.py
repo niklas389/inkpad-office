@@ -19,7 +19,14 @@ Obsidian's own files are not modified. Line protocol on the unix socket:
                     I text               insert text (\\n and \\\\ escaped)
                     K name               key: Enter, Backspace, Escape, Tab ...
                     Q                    quit
+                    F n title            (direct mode) number of windows, title of the one in front
+                    N                    (direct mode) the screen changed
 All coordinates are screen pixels.
+
+Direct mode (OBS_DISPLAY=wayland): the bridge app is the display server
+itself, so there is no X server here and no input passes through the agent.
+The agent then only reads the drawing areas and the handwriting plugin's
+events, and inserts text that the keyboard layout cannot type.
 """
 import base64, json, os, selectors, socket, struct, sys, time, urllib.request
 
@@ -237,6 +244,30 @@ class CDP:
                 return
 
 
+WAYLAND = os.environ.get("OBS_DISPLAY", "") == "wayland"
+
+
+class NoDisplay:
+    """Direct mode: the bridge owns the screen; nothing to watch here."""
+
+    def __init__(self):
+        self.w = int(os.environ.get("OBS_W", "1404"))
+        self.h = int(os.environ.get("OBS_H", "1672"))
+        self.top_title = None
+        self.n_windows = 0
+        self.popups = 0
+        self._r, self._w = os.pipe()
+
+    def fileno(self):
+        return self._r
+
+    def fit_windows(self):
+        return False
+
+    def read(self):
+        return []
+
+
 # ---------------------------------------------------------------- X damage
 class Damage:
     def __init__(self):
@@ -433,7 +464,7 @@ def main():
     srv.bind(os.path.join(RUN, "bridge.sock"))
     os.chmod(os.path.join(RUN, "bridge.sock"), 0o666)
     srv.listen(1)
-    dmg = Damage()
+    dmg = NoDisplay() if WAYLAND else Damage()
     cdp = CDP()
     sel = selectors.DefaultSelector()
     sel.register(srv, selectors.EVENT_READ, "srv")
@@ -501,6 +532,17 @@ def main():
         nonlocal pen_down, zone_due, gesture_x, x_id
         p = line.split(" ")
         c = p[0]
+        if c == "F":
+            dmg.n_windows = int(p[1]) if len(p) > 1 and p[1].isdigit() else 0
+            dmg.top_title = " ".join(p[2:])
+            zone_due = time.time()
+            return
+        if c == "N":
+            if zone_due == 0.0:
+                zone_due = time.time() + 0.15
+            return
+        if WAYLAND and c in ("P", "T", "K", "C"):
+            return
         if c in ("P", "T") and len(p) >= 5:
             # a native window (file dialog) is in front: it only takes X input
             if p[1] == "d" and not touches and not gesture_x:

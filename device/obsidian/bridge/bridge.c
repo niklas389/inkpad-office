@@ -32,6 +32,10 @@
 
 #include "iv.h"
 
+#ifdef WAYLAND
+#include "wlc.h"
+#endif
+
 #define APP_DIR "/mnt/ext1/applications/obsidian"
 #define LOG_DIR "/mnt/ext1/inkpad-office"
 #define BAR_H 64
@@ -58,8 +62,9 @@ static struct {
     int log_points;
     int log_touch;          /* log every touch down and up with its slot and device */
     int touch_history;      /* read all pen records since the last look, not only the newest */
+    int scale_pct;          /* direct mode: size of Obsidian's interface, 175 = 1.75 */
 } cfg = {
-    "/tmp/obs/run", "dynamic", "partial", 120, 450, 30, 700, 2, 100, 300, 20, 1, 0, 0, 1,
+    "/tmp/obs/run", "dynamic", "partial", 120, 450, 30, 700, 2, 100, 300, 20, 1, 0, 0, 1, 175,
 };
 
 static FILE *g_log;
@@ -101,7 +106,7 @@ static void cfg_load(void)
 #define I(name) if (!strcmp(k, #name)) cfg.name = atoi(v)
         S(run_dir); S(fast_update); S(settle_update);  /* over-long values are cut */
         I(fast_interval_ms); I(settle_ms); I(big_area_pct); I(ink_hold_ms);
-        I(ink_min_width); I(ink_width_pct); I(palm_ms); I(poll_ms); I(live_ink); I(log_points); I(log_touch); I(touch_history);
+        I(ink_min_width); I(ink_width_pct); I(palm_ms); I(poll_ms); I(live_ink); I(log_points); I(log_touch); I(touch_history); I(scale_pct);
 #undef S
 #undef I
     }
@@ -180,6 +185,23 @@ static uint32_t be32(const unsigned char *p)
     return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
 }
 
+#ifdef WAYLAND
+/* Direct mode: this app is the display server. Obsidian's picture is the
+ * compositor's grey screen shadow; nothing is read from a file. */
+static int g_wl_ok;
+static int fb_open(void)
+{
+    if (!g_wl_ok || wlc_clients() == 0)
+        return 0;
+    g_fb.px = wlc_screen();
+    g_fb.w = g_view.x1 - g_view.x0;
+    g_fb.h = g_view.y1 - g_view.y0;
+    g_fb.stride = g_fb.w;
+    g_fb.bpp = 8;
+    g_fb.map = g_fb.px;
+    return 1;
+}
+#else
 static int fb_open(void)
 {
     char path[200];
@@ -218,6 +240,7 @@ static int fb_open(void)
     logf_("Obsidian screen %dx%d mapped", g_fb.w, g_fb.h);
     return 1;
 }
+#endif
 
 /* copy an area of Obsidian's screen (its coordinates) to the canvas as grey */
 static rect blit(rect r)
@@ -232,11 +255,12 @@ static rect blit(rect r)
      * pane for a small change, and E-Ink should refresh as little as possible */
     int cx0 = 1 << 30, cx1 = -1, cy0 = 1 << 30, cy1 = -1;
     for (int y = r.y0; y < r.y1; y++) {
-        const unsigned char *s = g_fb.px + (size_t)y * g_fb.stride + (size_t)r.x0 * 4;
+        int bytes = g_fb.bpp / 8;
+        const unsigned char *s = g_fb.px + (size_t)y * g_fb.stride + (size_t)r.x0 * bytes;
         unsigned char *d = g_cv.addr + (size_t)(y + g_view.y0) * g_cv.stride + r.x0 + g_view.x0;
         int first = -1, last = -1;
-        for (int x = r.x0; x < r.x1; x++, s += 4, d++) {
-            unsigned char v = (unsigned char)((s[2] * 77 + s[1] * 150 + s[0] * 29) >> 8);
+        for (int x = r.x0; x < r.x1; x++, s += bytes, d++) {
+            unsigned char v = bytes == 1 ? *s : (unsigned char)((s[2] * 77 + s[1] * 150 + s[0] * 29) >> 8);
             if (*d != v) {
                 *d = v;
                 if (first < 0) first = x;
@@ -393,6 +417,41 @@ static int parse_rects(const char *s, rect *out, int max)
     return n;
 }
 
+/* ---------- input to Obsidian ---------- */
+
+#ifdef WAYLAND
+static void in_pen(int phase, int vx, int vy, int pressure, int side) { wlc_pen(phase, vx, vy, pressure, side); }
+static void in_touch(int phase, int id, int vx, int vy) { wlc_touch(phase, id, vx, vy); }
+static void in_key(const char *name)
+{
+    /* evdev key codes */
+    wlc_key(!strcmp(name, "Enter") ? 28 : !strcmp(name, "Backspace") ? 14 : !strcmp(name, "Escape") ? 1 : 15);
+}
+static void in_close(void) { wlc_close_top(); }
+static void in_text(const char *text, const char *escaped)
+{
+    /* what a US keyboard can type goes in as key presses (works in every
+     * window); other text needs the agent, which inserts it into Obsidian */
+    int ascii = 1;
+    for (const char *p = text; *p; p++)
+        if ((unsigned char)*p >= 127 || ((unsigned char)*p < 32 && *p != '\n' && *p != '\r'))
+            ascii = 0;
+    if (ascii || g_sock < 0)
+        wlc_text(text);
+    else
+        agent_send("I %s", escaped);
+}
+#else
+static void in_pen(int phase, int vx, int vy, int pressure, int side)
+{
+    agent_send("P %c %d %d %d 0 0 %d", phase, vx, vy, pressure, side);
+}
+static void in_touch(int phase, int id, int vx, int vy) { agent_send("T %c %d %d %d", phase, id, vx, vy); }
+static void in_key(const char *name) { agent_send("K %s", name); }
+static void in_close(void) { agent_send("C"); }
+static void in_text(const char *text, const char *escaped) { (void)text; agent_send("I %s", escaped); }
+#endif
+
 static double g_saved_at;   /* when the plugin reported a stroke as saved and drawn */
 static double g_fn_down_at; /* when the plugin reported that it saw the pen go down */
 static double g_stroke_at, g_penup_at; /* our last live stroke: start and end */
@@ -508,7 +567,7 @@ static void on_keyboard(char *text)
         else if (*p != '\r') out[o++] = *p;
     }
     out[o] = 0;
-    agent_send("I %s", out);
+    in_text(text, out);
 }
 
 static void show_all(const char *mode)
@@ -524,8 +583,13 @@ static void show_all(const char *mode)
         FillArea(0, BAR_H, g_sw, g_sh - BAR_H, WHITE);
         if (g_font)
             SetFont(g_font, BLACK);
+#ifdef WAYLAND
+        DrawString(40, BAR_H + 60, "Waiting for Obsidian (it starts when this app opens).");
+        DrawString(40, BAR_H + 110, "If nothing appears, start the environment as root:");
+#else
         DrawString(40, BAR_H + 60, "Obsidian is not running yet.");
         DrawString(40, BAR_H + 110, "Start the environment as root:");
+#endif
         DrawString(40, BAR_H + 160, "sh " APP_DIR "/env.sh start");
     }
     draw_bar(0);
@@ -542,11 +606,11 @@ static void on_bar_tap(int x)
         g_kbuf[0] = 0;
         OpenKeyboard("Text for Obsidian", g_kbuf, sizeof g_kbuf - 1, 0, on_keyboard);
         break;
-    case 1: agent_send("K Enter"); break;
-    case 2: agent_send("K Backspace"); break;
-    case 3: agent_send("K Escape"); break;
+    case 1: in_key("Enter"); break;
+    case 2: in_key("Backspace"); break;
+    case 3: in_key("Escape"); break;
     case 4: show_all("full"); break;
-    case 5: agent_send("C"); break; /* closes a dialog or a second window; the home gesture leaves the app */
+    case 5: in_close(); break; /* closes a dialog or a second window; the home gesture leaves the app */
     }
 }
 
@@ -642,14 +706,14 @@ static void pen_point(int phase, int x, int y, int pressure, int flags, double n
         }
         g_st.pts = 1;
         g_st.t0 = now;
-        agent_send("P d %d %d %d 0 0 %d", vx, vy, pressure, side);
+        in_pen('d', vx, vy, pressure, side);
     } else if (phase == 'm') {
         if (x == g_lx && y == g_ly)
             return;
         if (g_ink)
             stamp_line(g_lx, g_ly, x, y, ink_width(), &g_ink_box);
         g_st.pts++;
-        agent_send("P m %d %d %d 0 0 %d", vx, vy, pressure, side);
+        in_pen('m', vx, vy, pressure, side);
         g_lx = x;
         g_ly = y;
     } else {
@@ -658,7 +722,7 @@ static void pen_point(int phase, int x, int y, int pressure, int flags, double n
             g_ink_hold_until = now + cfg.ink_hold_ms;
             g_penup_at = now;
         }
-        agent_send("P u %d %d 0 0 0 0", vx, vy);
+        in_pen('u', vx, vy, 0, 0);
         if (cfg.log_points)
             logf_("pen stroke: %ld points in %.0f ms (%.0f/s), live ink %d", g_st.pts, now - g_st.t0,
                   now > g_st.t0 ? g_st.pts * 1000.0 / (now - g_st.t0) : 0.0, g_ink);
@@ -693,7 +757,7 @@ static void slot_sample(int s, const int *w, double now)
         if (t->pen)
             pen_point('d', x, y, pressure, flags, now);
         else
-            agent_send("T d %d %d %d", s, x - g_view.x0, y - g_view.y0);
+            in_touch('d', s, x - g_view.x0, y - g_view.y0);
     } else if (active && t->down) {
         if (x == t->x && y == t->y)
             return;
@@ -704,7 +768,7 @@ static void slot_sample(int s, const int *w, double now)
         if (t->pen)
             pen_point('m', x, y, pressure, flags, now);
         else
-            agent_send("T m %d %d %d", s, x - g_view.x0, y - g_view.y0);
+            in_touch('m', s, x - g_view.x0, y - g_view.y0);
     } else if (!active && t->down) {
         t->down = 0;
         if (cfg.log_touch)
@@ -714,7 +778,7 @@ static void slot_sample(int s, const int *w, double now)
         if (t->pen)
             pen_point('u', t->x, t->y, 0, 0, now);
         else
-            agent_send("T u %d %d %d", s, t->x - g_view.x0, t->y - g_view.y0);
+            in_touch('u', s, t->x - g_view.x0, t->y - g_view.y0);
     }
 }
 
@@ -856,6 +920,74 @@ static void flush_screen(double now)
     }
 }
 
+#ifdef WAYLAND
+static void wl_damage(int x, int y, int w, int h)
+{
+    rect r = {x, y, x + w, y + h};
+    pending_add(r);
+    g_dmg_lines++;
+}
+
+static void wl_log(const char *fmt, ...)
+{
+    char b[300];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(b, sizeof b, fmt, ap);
+    va_end(ap);
+    logf_("%s", b);
+}
+
+static void wl_start(void)
+{
+    static char path[160];
+    struct wlc_config c = {path, g_view.x1 - g_view.x0, g_view.y1 - g_view.y0, cfg.scale_pct / 100.0, wl_damage, wl_log};
+    snprintf(path, sizeof path, "%s/wayland-0", cfg.run_dir);
+    g_wl_ok = wlc_init(&c) == 0;
+    if (!g_wl_ok)
+        set_status("Display server did not start");
+    else
+        set_status("Waiting for Obsidian");
+}
+
+/* run the display server, and tell the agent what is in front */
+static void wl_tick(double now)
+{
+    static char title[100];
+    static int windows = -1;
+    static long seen_dmg;
+    static double nudged, told;
+    if (!g_wl_ok)
+        return;
+    wlc_dispatch();
+    int n = wlc_clients();
+    const char *t = wlc_top_title();
+    if (n != windows || strcmp(t, title) || (g_sock >= 0 && now - told > 3000)) {
+        if (n != windows) {
+            logf_("windows: %d, in front \"%s\"", n, t);
+            if (n == 0) {
+                g_shown = 0;
+                g_fb.map = NULL;
+                set_status("Obsidian closed");
+                if (g_front)
+                    show_all("partial");
+            } else if (windows <= 0) {
+                set_status("Obsidian");
+            }
+        }
+        windows = n;
+        snprintf(title, sizeof title, "%s", t);
+        told = now;
+        agent_send("F %d %s", n, title);
+    }
+    if (g_dmg_lines != seen_dmg && now - nudged > 300 && !g_pen_down) {
+        seen_dmg = g_dmg_lines;
+        nudged = now;
+        agent_send("N");
+    }
+}
+#endif
+
 static void tick(void)
 {
     double now = now_ms();
@@ -868,9 +1000,16 @@ static void tick(void)
     }
     if (g_sock >= 0)
         agent_read();
+#ifdef WAYLAND
+    wl_tick(now);
+#endif
     if (g_front && !g_bar_press)
         scan_touch(now);
+#ifdef WAYLAND
+    if (!g_shown && g_front && fb_open()) {
+#else
     if (g_sock >= 0 && !g_shown && g_front && fb_open()) {
+#endif
         show_all("full");
         g_shown = 1;
     }
@@ -894,6 +1033,9 @@ static int handler(int type, int par1, int par2)
         canvas_init();
         g_ink_box = r_none();
         g_settle = r_none();
+#ifdef WAYLAND
+        wl_start();
+#endif
         break;
     case EVT_HIDE:
     case EVT_BACKGROUND:
@@ -920,6 +1062,11 @@ static int handler(int type, int par1, int par2)
         return 1;
     case EVT_EXIT:
         logf_("exit");
+#ifdef WAYLAND
+        if (g_wl_ok)
+            wlc_shutdown(1500);
+        g_wl_ok = 0;
+#endif
         break;
     }
     return 0;
@@ -930,7 +1077,12 @@ int main(void)
     mkdir(LOG_DIR, 0755);
     g_log = fopen(getenv("OBS_BRIDGE_LOG") ? getenv("OBS_BRIDGE_LOG") : LOG_DIR "/obsidian-bridge.log", "a");
     cfg_load();
-    logf_("---- obsidian bridge 4 start: run_dir %s, fast %s, settle %s, live ink %d ----", cfg.run_dir,
+#ifdef WAYLAND
+    if (cfg.poll_ms > 10)
+        cfg.poll_ms = 10; /* the display server runs from the tick */
+    logf_("direct mode: this app is the display server (Wayland)");
+#endif
+    logf_("---- obsidian bridge 6 start: run_dir %s, fast %s, settle %s, live ink %d ----", cfg.run_dir,
           cfg.fast_update, cfg.settle_update, cfg.live_ink);
     InkViewMain(handler);
     logf_("---- end ----");

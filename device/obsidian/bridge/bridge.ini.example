@@ -24,3 +24,5 @@ log_points=1
 log_touch=0
 # touch_history=0: use only the newest pen record per look (if strokes show stray points)
 touch_history=1
+# direct version only: size of Obsidian's interface in percent (175 = 1.75)
+# scale_pct=175

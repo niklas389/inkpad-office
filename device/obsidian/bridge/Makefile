@@ -14,6 +14,21 @@ sim: bridge-sim
 bridge-sim: bridge.c ivstub.c iv.h
 	gcc $(CFLAGS) -g -o $@ bridge.c ivstub.c -lm
 
+# Direct mode: the app is the display server (Wayland) itself; see wlc.h.
+# Needs ./get-wayland.sh once (device library) and wayland-scanner output in proto/.
+WLSRC := wlc.c keymap.c $(wildcard proto/*.c)
+obsidian-direct.app: bridge.c iv.h wlc.h $(WLSRC)
+	$(CROSS)gcc $(CFLAGS) $(ARMFLAGS) -DWAYLAND -Iproto -Iwl-armhf/include -o $@ bridge.c $(WLSRC) $(LDFLAGS) \
+		-Wl,-rpath,/mnt/ext1/applications/obsidian/lib wl-armhf/lib/libwayland-server.so.0 \
+		$(SYSROOT)/usr/lib/libinkview.so -lm
+
+sim-direct: bridge-sim-direct
+bridge-sim-direct: bridge.c ivstub.c iv.h wlc.h $(WLSRC)
+	gcc $(CFLAGS) -g -DWAYLAND -Iproto -o $@ bridge.c ivstub.c $(WLSRC) -lwayland-server -lm
+
+wltest: wltest.c wlc.h $(WLSRC)
+	gcc $(CFLAGS) -g -Iproto -o $@ wltest.c $(WLSRC) -lwayland-server -lm
+
 clean:
-	rm -f obsidian.app bridge-sim
+	rm -f obsidian.app obsidian-direct.app bridge-sim bridge-sim-direct wltest
 .PHONY: clean sim
