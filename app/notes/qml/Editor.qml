@@ -21,7 +21,7 @@ Item {
             Btn { icon: "library"; onClicked: notes.closeNotebook() }
             Btn { icon: "undo"; enabledLook: notes.canUndo; onClicked: notes.undo() }
             Btn { icon: "redo"; enabledLook: notes.canRedo; onClicked: notes.redo() }
-            Btn { icon: "refresh"; onClicked: canvas.refreshScreen() }
+            Btn { icon: "refresh"; onClicked: { notes.fetchChanges(); canvas.refreshScreen() } }
             Btn { icon: "fit"; visible: canvas.zoom > 1.01; onClicked: canvas.resetZoom() }
         }
         Text {

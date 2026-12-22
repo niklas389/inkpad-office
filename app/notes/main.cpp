@@ -552,6 +552,7 @@ int main(int argc, char *argv[]) {
                 else if (step == QLatin1String("deletepage")) backend.deletePage();
                 else if (step == QLatin1String("firsttoend")) backend.movePage(0, backend.pageCount() - 1);
                 else if (step == QLatin1String("template")) backend.setTemplate(QStringLiteral("grid"), 2);
+                else if (step == QLatin1String("fetch")) backend.fetchChanges();
                 else if (step == QLatin1String("wait")) {
                     QElapsedTimer t;
                     t.start();
@@ -599,6 +600,16 @@ int main(int argc, char *argv[]) {
             if (auto *d = item("syncDialog")) {
                 d->setProperty("visible", true);
                 shot();
+            }
+            if (sync.setupFileFound()) {
+                sync.setUp();
+                QElapsedTimer t;
+                t.start();
+                while (t.elapsed() < 75000 && sync.state() != QLatin1String("Connected")) QCoreApplication::processEvents(QEventLoop::AllEvents, 100);
+                shot();
+                backend.openVault();
+                shot();
+                qInfo() << "tour: vault entries" << backend.notebooks().size() << "after" << t.elapsed() << "ms";
             }
             qInfo() << "tour: done" << sync.state();
             QCoreApplication::quit();

@@ -20,10 +20,8 @@ if [ -f "$state/pid" ] && kill -0 "$(cat "$state/pid")" 2>/dev/null; then exit 0
 echo $$ > "$state/pid"
 
 say() { echo "$1 $(date +%s)" > "$state/status"; }
-cli() {
-    LD_LIBRARY_PATH= HOME="$state" "$here/node" --max-old-space-size=${LIVESYNC_MB:-384} "$here/client/dist/index.cjs" \
-        "$state/db" --settings "$state/settings.json" --vault "$vault" "$@"
-}
+client() { LD_LIBRARY_PATH= HOME="$state" "$here/node" --max-old-space-size=${LIVESYNC_MB:-384} "$here/client/dist/index.cjs" "$@"; }
+cli() { client "$state/db" --settings "$state/settings.json" --vault "$vault" "$@"; }
 alive() { kill -0 "$(cat "$state/app.pid" 2>/dev/null)" 2>/dev/null; }
 child=
 quit() { [ -n "$child" ] && kill -TERM "$child" 2>/dev/null && wait "$child"; say stopped; rm -f "$state/pid"; exit 0; }
@@ -41,8 +39,8 @@ if [ -f "$state/setup.txt" ]; then
     say setup
     uri=$(sed -n 1p "$state/setup.txt" | tr -d '\r\n ')
     rm -rf "$state/settings.json" "$state/ready" "$state/db"
-    mkdir -p "$state/db"
-    LD_LIBRARY_PATH= HOME="$state" "$here/node" "$here/client/dist/index.cjs" init-settings "$state/settings.json" > /dev/null &&
+    mkdir -p "$state/db" "$vault"
+    client init-settings "$state/settings.json" > /dev/null &&
         sed -n 2p "$state/setup.txt" | tr -d '\r' | cli setup "$uri" > /dev/null
     done=$?
     rm -f "$state/setup.txt"   # holds the passphrase

@@ -37,7 +37,7 @@ static const double kVaultSpacings[3] = {0.75, 1, 1.33};  // of the FineNotes te
 NotesBackend::NotesBackend(QObject *parent)
     : QObject(parent), m_vault(QDir::cleanPath(qEnvironmentVariable("INKNOTES_VAULT", QStringLiteral("/mnt/ext1/Vault")))) {
     m_poll.setInterval(qEnvironmentVariableIntValue("INKNOTES_POLL_MS") > 0 ? qEnvironmentVariableIntValue("INKNOTES_POLL_MS") : 4000);
-    connect(&m_poll, &QTimer::timeout, this, &NotesBackend::reloadVault);
+    connect(&m_poll, &QTimer::timeout, this, [this] { reloadVault(); });
     m_root = qEnvironmentVariable("INKNOTES_DIR", QStringLiteral("/mnt/ext1/Notes"));
     QDir().mkpath(m_root);
     loadSettings();
@@ -934,7 +934,8 @@ void NotesBackend::openVaultNotebook(const QString &file) {
         setStatus(QStringLiteral("Cannot open %1: %2").arg(Vault::titleOf(file), err));
         return;
     }
-    qInfo() << "vault notebook opened in" << t.elapsed() << "ms," << nb->pages.size() << "pages, read-only:" << vn->why() << "pending" << vn->pending();
+    m_openMs = t.elapsed();
+    qInfo() << "vault notebook opened in" << m_openMs << "ms," << nb->pages.size() << "pages, read-only:" << vn->why() << "pending" << vn->pending();
     connect(vn.get(), &VaultNotebook::saved, this, [this](bool ok) {
         m_saving = std::max(0, m_saving - 1);
         if (ok) return;
@@ -971,13 +972,18 @@ void NotesBackend::saveVault() {
 }
 
 // Another device's pages arrived: show them, unless ink is on its way.
-void NotesBackend::reloadVault() {
+void NotesBackend::reloadVault(bool asked) {
     if (!m_vn || penBusy || m_saving || !m_sel.empty()) return;
     if (m_resave || !m_ed->dirty_pages().empty() || m_ed->manifest_dirty()) {
         save();
         return;
     }
     if (!m_vn->changedOnDisk()) return;
+    if (m_openMs > 1500 && !asked) {  // reading a large notebook again would hold up the pen
+        const QString s = QStringLiteral("Changed on another device: tap refresh");
+        if (m_status != s) setStatus(s);
+        return;
+    }
     const std::string at = m_vn->pageId(m_nb->pages[m_page].id);
     auto nb = std::make_unique<Notebook>();
     QString err;

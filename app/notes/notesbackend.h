@@ -82,6 +82,7 @@ public:
     QString vaultRoot() const { return m_vault.root(); }
     const Vault &vault() const { return m_vault; }
     Q_INVOKABLE void openVault();
+    Q_INVOKABLE void fetchChanges() { reloadVault(true); }  // refresh button
     Q_INVOKABLE void openDocument(const QString &path);
     Q_INVOKABLE void followLink(const QString &target);  // from the note being shown
     Q_INVOKABLE void closeDocument();                    // back to the note before it, or the library
@@ -178,7 +179,7 @@ private:
     FnEngine *fineNotes();
     void openVaultNotebook(const QString &file);
     void saveVault();
-    void reloadVault();
+    void reloadVault(bool asked = false);
     QString libraryRoot() const { return m_inVault ? m_vault.root() : m_root; }
     void refreshVault();
     QString folderFor(const QString &title) const;
@@ -219,5 +220,6 @@ private:
     int m_vaultSpacing = 1;
     QStringList m_docs;
     bool m_opening = false;
+    qint64 m_openMs = 0;                      // how long the vault notebook took to read
     QString m_status;
 };

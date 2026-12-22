@@ -21,7 +21,7 @@ Rectangle {
             visible: sync.installed && !sync.configured
             width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 26; lineHeight: 1.2
             text: "Set up once:\n\n" +
-                  "1. In Obsidian on another device, run the command \"Copy settings as a new setup URI\" and choose a passphrase for it.\n\n" +
+                  "1. In Obsidian on another device, run the command \"Copy settings as a new setup URI\" choose a passphrase for it, then \"Compatible (no time limit)\".\n\n" +
                   "2. On a computer, make a plain text file with the setup URI on the first line and that passphrase on the second.\n\n" +
                   "3. Save it on the InkPad as\n" + sync.setupFile + "\n\n" +
                   "4. Disconnect the computer, turn Wi-Fi on and tap \"Set up now\". The file is deleted once it has been read."
@@ -31,7 +31,7 @@ Rectangle {
             width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 26; lineHeight: 1.2
             text: "Changes are sent and fetched while InkPad Notes is open and Wi-Fi is on. " +
                   "Close the app half a minute before you connect the InkPad to a computer as storage.\n\n" +
-                  "The server's address and password are kept on this InkPad, unencrypted, in inkpad-office/livesync/settings.json."
+                  "The server's address and password are kept on this InkPad in inkpad-office/livesync/settings.json, only lightly scrambled: anyone with the device can read them."
         }
         Row {
             spacing: 16
