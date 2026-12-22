@@ -1,0 +1,820 @@
+/*
+ * obsidian.app: shows Obsidian on the InkPad One and gives it pen and touch.
+ *
+ * Obsidian (the unmodified official arm64 build) runs in its own environment
+ * and draws into a virtual screen whose pixels are a shared file. An agent
+ * next to it (agent/agent.py) reports changed areas and takes input lines
+ * over a unix socket. This app
+ *   - copies changed areas to the E-Ink screen;
+ *   - forwards pen and finger input;
+ *   - while the pen writes on a page of the handwriting plugin, draws the
+ *     stroke itself, straight to the screen (the same way as InkPad Notes),
+ *     and holds back Obsidian's own, slower picture of it until the pen rests.
+ *     Pen-to-ink delay therefore does not depend on Obsidian.
+ *
+ * Log: /mnt/ext1/inkpad-office/obsidian-bridge.log
+ * Settings: bridge.ini next to the app (key=value), see cfg_load().
+ */
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "iv.h"
+
+#define APP_DIR "/mnt/ext1/applications/obsidian"
+#define LOG_DIR "/mnt/ext1/inkpad-office"
+#define BAR_H 64
+#define MAX_RECTS 24
+#define MAX_ZONES 64
+
+typedef struct { int x0, y0, x1, y1; } rect; /* x1,y1 exclusive */
+
+/* ---------- settings ---------- */
+
+static struct {
+    char run_dir[128];
+    char fast_update[20];   /* dynamic | dynamic_bw | a2 | partial | partial_bw */
+    char settle_update[20]; /* partial | full | none */
+    int fast_interval_ms;   /* at most one fast refresh per interval */
+    int settle_ms;          /* quiet time before the quality refresh */
+    int big_area_pct;       /* larger changes skip the fast refresh */
+    int ink_hold_ms;        /* pen rest before Obsidian's picture replaces live ink */
+    int ink_min_width;
+    int ink_width_pct;      /* live ink width relative to the plugin's pen width */
+    int palm_ms;            /* ignore fingers this long after the pen */
+    int poll_ms;
+    int live_ink;           /* 0 = always wait for Obsidian (to compare) */
+    int log_points;
+} cfg = {
+    "/tmp/obs/run", "dynamic", "partial", 120, 450, 30, 700, 2, 100, 1200, 20, 1, 0,
+};
+
+static FILE *g_log;
+
+static double now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
+}
+
+static void logf_(const char *fmt, ...)
+{
+    if (!g_log)
+        return;
+    va_list ap;
+    time_t t = time(NULL);
+    struct tm tm;
+    localtime_r(&t, &tm);
+    fprintf(g_log, "%02d:%02d:%02d ", tm.tm_hour, tm.tm_min, tm.tm_sec);
+    va_start(ap, fmt);
+    vfprintf(g_log, fmt, ap);
+    va_end(ap);
+    fputc('\n', g_log);
+    fflush(g_log);
+}
+
+static void cfg_load(void)
+{
+    const char *path = getenv("OBS_BRIDGE_INI");
+    FILE *f = fopen(path ? path : APP_DIR "/bridge.ini", "r");
+    if (!f)
+        return;
+    char line[256], k[64], v[160];
+    while (fgets(line, sizeof line, f)) {
+        if (line[0] == '#' || sscanf(line, " %63[^= ] = %159[^\r\n]", k, v) != 2)
+            continue;
+#define S(name) if (!strcmp(k, #name)) snprintf(cfg.name, sizeof cfg.name, "%s", v)
+#define I(name) if (!strcmp(k, #name)) cfg.name = atoi(v)
+        S(run_dir); S(fast_update); S(settle_update);  /* over-long values are cut */
+        I(fast_interval_ms); I(settle_ms); I(big_area_pct); I(ink_hold_ms);
+        I(ink_min_width); I(ink_width_pct); I(palm_ms); I(poll_ms); I(live_ink); I(log_points);
+#undef S
+#undef I
+    }
+    fclose(f);
+    if (cfg.poll_ms < 5)
+        cfg.poll_ms = 5;
+}
+
+/* ---------- rectangles ---------- */
+
+static int r_valid(rect r) { return r.x1 > r.x0 && r.y1 > r.y0; }
+static rect r_none(void) { rect r = {1 << 30, 1 << 30, -1, -1}; return r; }
+
+static rect r_union(rect a, rect b)
+{
+    if (!r_valid(a)) return b;
+    if (!r_valid(b)) return a;
+    rect r = {a.x0 < b.x0 ? a.x0 : b.x0, a.y0 < b.y0 ? a.y0 : b.y0,
+              a.x1 > b.x1 ? a.x1 : b.x1, a.y1 > b.y1 ? a.y1 : b.y1};
+    return r;
+}
+
+static rect r_clip(rect a, rect b)
+{
+    rect r = {a.x0 > b.x0 ? a.x0 : b.x0, a.y0 > b.y0 ? a.y0 : b.y0,
+              a.x1 < b.x1 ? a.x1 : b.x1, a.y1 < b.y1 ? a.y1 : b.y1};
+    return r;
+}
+
+static int r_has(rect r, int x, int y) { return x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1; }
+
+/* ---------- screen ---------- */
+
+static struct {
+    unsigned char *addr;
+    int w, h, stride;
+    int ok;
+} g_cv;
+static int g_sw, g_sh, g_panel;
+static rect g_view; /* where Obsidian shows on the panel */
+
+static void canvas_init(void)
+{
+    g_sw = ScreenWidth();
+    g_sh = ScreenHeight();
+    int ph = PanelHeight();
+    g_panel = ph > 0 && ph < 400 ? ph : 136;
+    icanvas *c = GetCanvas();
+    if (c && c->addr && c->depth == 8 && c->width == g_sw && c->height == g_sh &&
+        c->scanline >= c->width && c->scanline < 4 * c->width) {
+        g_cv.addr = c->addr;
+        g_cv.w = c->width;
+        g_cv.h = c->height;
+        g_cv.stride = c->scanline;
+        g_cv.ok = 1;
+    }
+    logf_("screen %dx%d, PanelHeight %d (using %d), canvas %s (depth %d scanline %d)", g_sw, g_sh, ph,
+          g_panel, g_cv.ok ? "usable" : "NOT usable", c ? c->depth : -1, c ? c->scanline : -1);
+    g_view.x0 = 0;
+    g_view.y0 = BAR_H;
+    g_view.x1 = g_sw;
+    g_view.y1 = g_sh - g_panel;
+}
+
+/* ---------- Obsidian's screen (Xvfb -fbdir file, XWD format) ---------- */
+
+static struct {
+    const unsigned char *map;
+    size_t len;
+    const unsigned char *px;
+    int w, h, stride, bpp;
+} g_fb;
+
+static uint32_t be32(const unsigned char *p)
+{
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+
+static int fb_open(void)
+{
+    char path[200];
+    if (g_fb.map)
+        return 1;
+    snprintf(path, sizeof path, "%s/Xvfb_screen0", cfg.run_dir);
+    int fd = open(path, O_RDONLY);
+    if (fd < 0)
+        return 0;
+    struct stat st;
+    if (fstat(fd, &st) < 0 || st.st_size < 200) {
+        close(fd);
+        return 0;
+    }
+    void *m = mmap(NULL, st.st_size, PROT_READ, MAP_SHARED, fd, 0);
+    close(fd);
+    if (m == MAP_FAILED)
+        return 0;
+    const unsigned char *p = m;
+    uint32_t hs = be32(p), w = be32(p + 16), h = be32(p + 20), bpp = be32(p + 44),
+             bpl = be32(p + 48), nc = be32(p + 76);
+    size_t off = hs + (size_t)nc * 12;
+    if (bpp != 32 || off + (size_t)bpl * h > (size_t)st.st_size) {
+        logf_("screen file not usable: %ux%u bpp %u bytes/line %u header %u colors %u size %ld", w, h,
+              bpp, bpl, hs, nc, (long)st.st_size);
+        munmap(m, st.st_size);
+        return 0;
+    }
+    g_fb.map = p;
+    g_fb.len = st.st_size;
+    g_fb.px = p + off;
+    g_fb.w = w;
+    g_fb.h = h;
+    g_fb.stride = bpl;
+    g_fb.bpp = bpp;
+    logf_("Obsidian screen %dx%d mapped", g_fb.w, g_fb.h);
+    return 1;
+}
+
+/* copy an area of Obsidian's screen (its coordinates) to the canvas as grey */
+static rect blit(rect r)
+{
+    rect lim = {0, 0, g_fb.w, g_fb.h};
+    r = r_clip(r, lim);
+    rect vis = {0, 0, g_view.x1 - g_view.x0, g_view.y1 - g_view.y0};
+    r = r_clip(r, vis);
+    if (!r_valid(r) || !g_cv.ok || !g_fb.map)
+        return r_none();
+    /* only pixels that really change count: Obsidian often repaints a whole
+     * pane for a small change, and E-Ink should refresh as little as possible */
+    int cx0 = 1 << 30, cx1 = -1, cy0 = 1 << 30, cy1 = -1;
+    for (int y = r.y0; y < r.y1; y++) {
+        const unsigned char *s = g_fb.px + (size_t)y * g_fb.stride + (size_t)r.x0 * 4;
+        unsigned char *d = g_cv.addr + (size_t)(y + g_view.y0) * g_cv.stride + r.x0 + g_view.x0;
+        int first = -1, last = -1;
+        for (int x = r.x0; x < r.x1; x++, s += 4, d++) {
+            unsigned char v = (unsigned char)((s[2] * 77 + s[1] * 150 + s[0] * 29) >> 8);
+            if (*d != v) {
+                *d = v;
+                if (first < 0) first = x;
+                last = x;
+            }
+        }
+        if (first >= 0) {
+            if (first < cx0) cx0 = first;
+            if (last > cx1) cx1 = last;
+            if (y < cy0) cy0 = y;
+            cy1 = y;
+        }
+    }
+    if (cx1 < 0)
+        return r_none();
+    rect out = {cx0 + g_view.x0, cy0 + g_view.y0, cx1 + 1 + g_view.x0, cy1 + 1 + g_view.y0};
+    return out;
+}
+
+static struct { long n; double sum, max; } g_upd;
+
+static void update(const char *mode, rect r)
+{
+    rect scr = {0, 0, g_sw, g_sh};
+    r = r_clip(r, scr);
+    if (!r_valid(r))
+        return;
+    int x = r.x0, y = r.y0, w = r.x1 - r.x0, h = r.y1 - r.y0;
+    double t = now_ms();
+    if (!strcmp(mode, "dynamic")) DynamicUpdate(x, y, w, h);
+    else if (!strcmp(mode, "dynamic_bw")) DynamicUpdateBW(x, y, w, h);
+    else if (!strcmp(mode, "a2")) DynamicUpdateA2(x, y, w, h);
+    else if (!strcmp(mode, "partial_bw")) PartialUpdateBW(x, y, w, h);
+    else if (!strcmp(mode, "full")) FullUpdate();
+    else if (!strcmp(mode, "none")) return;
+    else PartialUpdate(x, y, w, h);
+    t = now_ms() - t;
+    g_upd.n++;
+    g_upd.sum += t;
+    if (t > g_upd.max) g_upd.max = t;
+}
+
+/* ---------- agent connection ---------- */
+
+static int g_sock = -1;
+static char g_in[8192];
+static int g_in_len;
+static double g_last_connect;
+static char g_status[96] = "Starting";
+static int g_bar_dirty = 1;
+
+static void set_status(const char *s)
+{
+    if (strcmp(g_status, s)) {
+        snprintf(g_status, sizeof g_status, "%s", s);
+        g_bar_dirty = 1;
+        logf_("status: %s", s);
+    }
+}
+
+static void agent_close(const char *why)
+{
+    if (g_sock >= 0) {
+        close(g_sock);
+        logf_("agent connection closed: %s", why);
+    }
+    g_sock = -1;
+    g_in_len = 0;
+}
+
+static void agent_send(const char *fmt, ...)
+{
+    char buf[1100];
+    va_list ap;
+    if (g_sock < 0)
+        return;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof buf - 1, fmt, ap);
+    va_end(ap);
+    if (n < 0)
+        return;
+    if (n > (int)sizeof buf - 2)
+        n = sizeof buf - 2;
+    buf[n++] = '\n';
+    if (send(g_sock, buf, n, MSG_NOSIGNAL) != n)
+        agent_close("send failed");
+}
+
+static int agent_connect(void)
+{
+    struct sockaddr_un sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sun_family = AF_UNIX;
+    snprintf(sa.sun_path, sizeof sa.sun_path, "%s/bridge.sock", cfg.run_dir);
+    int s = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (s < 0)
+        return 0;
+    if (connect(s, (struct sockaddr *)&sa, sizeof sa) < 0) {
+        close(s);
+        return 0;
+    }
+    fcntl(s, F_SETFL, fcntl(s, F_GETFL) | O_NONBLOCK);
+    g_sock = s;
+    logf_("connected to the agent");
+    return 1;
+}
+
+/* ---------- what the agent told us ---------- */
+
+static rect g_pending[MAX_RECTS];
+static int g_npending;
+static rect g_zones[MAX_ZONES], g_excl[MAX_ZONES];
+static int g_nzones, g_nexcl;
+static double g_pen_w = 2.0;
+static int g_pen_gray, g_pen_is_pen = 1;
+static long g_dmg_lines;
+
+static void pending_add(rect r)
+{
+    if (!r_valid(r))
+        return;
+    for (int i = 0; i < g_npending; i++) {
+        rect p = g_pending[i];
+        if (r.x0 <= p.x1 + 16 && p.x0 <= r.x1 + 16 && r.y0 <= p.y1 + 16 && p.y0 <= r.y1 + 16) {
+            g_pending[i] = r_union(p, r);
+            return;
+        }
+    }
+    if (g_npending == MAX_RECTS) {
+        for (int i = 1; i < g_npending; i++)
+            g_pending[0] = r_union(g_pending[0], g_pending[i]);
+        g_npending = 1;
+    }
+    g_pending[g_npending++] = r;
+}
+
+static int parse_rects(const char *s, rect *out, int max)
+{
+    int n = 0, used = 0, count = 0;
+    if (sscanf(s, "%d%n", &count, &used) != 1)
+        return 0;
+    s += used;
+    while (n < count && n < max) {
+        int x, y, w, h;
+        if (sscanf(s, "%d %d %d %d%n", &x, &y, &w, &h, &used) != 4)
+            break;
+        s += used;
+        out[n].x0 = x;
+        out[n].y0 = y;
+        out[n].x1 = x + w;
+        out[n].y1 = y + h;
+        n++;
+    }
+    return n;
+}
+
+static double g_saved_at; /* when Obsidian reported the last stroke as drawn */
+
+static void on_line(char *l)
+{
+    int x, y, w, h;
+    switch (l[0]) {
+    case 'D':
+        if (sscanf(l + 1, "%d %d %d %d", &x, &y, &w, &h) == 4) {
+            rect r = {x, y, x + w, y + h};
+            pending_add(r);
+            g_dmg_lines++;
+        }
+        break;
+    case 'Z':
+        g_nzones = parse_rects(l + 1, g_zones, MAX_ZONES);
+        break;
+    case 'X':
+        g_nexcl = parse_rects(l + 1, g_excl, MAX_ZONES);
+        break;
+    case 'W': {
+        double pw;
+        int gray;
+        char tool[24] = "pen";
+        if (sscanf(l + 1, "%lf %d %23s", &pw, &gray, tool) >= 2) {
+            g_pen_w = pw;
+            g_pen_gray = gray;
+            g_pen_is_pen = !strcmp(tool, "pen");
+        }
+        break;
+    }
+    case 'H':
+        if (sscanf(l + 1, "%d %d", &w, &h) == 2)
+            logf_("agent: Obsidian screen %dx%d, view on panel %dx%d", w, h, g_view.x1 - g_view.x0,
+                  g_view.y1 - g_view.y0);
+        break;
+    case 'S':
+        set_status(l[1] ? l + 2 : "");
+        break;
+    case 'E':
+        if (!strncmp(l + 2, "saved", 5))
+            g_saved_at = now_ms();
+        break;
+    }
+}
+
+static void agent_read(void)
+{
+    for (;;) {
+        ssize_t n = recv(g_sock, g_in + g_in_len, sizeof g_in - 1 - g_in_len, 0);
+        if (n < 0) {
+            if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
+                agent_close(strerror(errno));
+            return;
+        }
+        if (n == 0) {
+            agent_close("agent ended");
+            set_status("Obsidian environment stopped");
+            return;
+        }
+        g_in_len += (int)n;
+        g_in[g_in_len] = 0;
+        char *p = g_in, *nl;
+        while ((nl = strchr(p, '\n'))) {
+            *nl = 0;
+            on_line(p);
+            p = nl + 1;
+        }
+        g_in_len = (int)strlen(p);
+        memmove(g_in, p, g_in_len + 1);
+        if (g_in_len >= (int)sizeof g_in - 2)
+            g_in_len = 0; /* over-long line: drop */
+    }
+}
+
+/* ---------- bar ---------- */
+
+static ifont *g_font;
+static const char *const g_btn[] = {"Keyboard", "Enter", "Bksp", "Esc", "Refresh", "Exit"};
+#define N_BTN 6
+#define BTN_W 150
+
+static void draw_bar(int refresh)
+{
+    FillArea(0, 0, g_sw, BAR_H, WHITE);
+    FillArea(0, BAR_H - 2, g_sw, 2, BLACK);
+    if (g_font)
+        SetFont(g_font, BLACK);
+    for (int i = 0; i < N_BTN; i++) {
+        DrawRect(i * BTN_W + 6, 8, BTN_W - 12, BAR_H - 18, BLACK);
+        DrawString(i * BTN_W + 22, 17, g_btn[i]);
+    }
+    DrawString(N_BTN * BTN_W + 16, 17, g_status);
+    g_bar_dirty = 0;
+    if (refresh)
+        PartialUpdate(0, 0, g_sw, BAR_H);
+}
+
+static char g_kbuf[1024];
+
+static void on_keyboard(char *text)
+{
+    if (!text || !*text)
+        return;
+    char out[2100];
+    int o = 0;
+    for (const char *p = text; *p && o < (int)sizeof out - 3; p++) {
+        if (*p == '\n') { out[o++] = '\\'; out[o++] = 'n'; }
+        else if (*p == '\\') { out[o++] = '\\'; out[o++] = '\\'; }
+        else if (*p != '\r') out[o++] = *p;
+    }
+    out[o] = 0;
+    agent_send("I %s", out);
+}
+
+static void show_all(const char *mode)
+{
+    rect all = {0, 0, g_fb.w, g_fb.h};
+    if (fb_open()) {
+        all.x1 = g_fb.w;
+        all.y1 = g_fb.h;
+        blit(all);
+        if (g_view.y0 + g_fb.h < g_view.y1)
+            FillArea(0, g_view.y0 + g_fb.h, g_sw, g_view.y1 - g_view.y0 - g_fb.h, WHITE);
+    } else {
+        FillArea(0, BAR_H, g_sw, g_sh - BAR_H, WHITE);
+        if (g_font)
+            SetFont(g_font, BLACK);
+        DrawString(40, BAR_H + 60, "Obsidian is not running yet.");
+        DrawString(40, BAR_H + 110, "Start the environment as root:");
+        DrawString(40, BAR_H + 160, "sh " APP_DIR "/env.sh start");
+    }
+    draw_bar(0);
+    g_npending = 0;
+    rect scr = {0, 0, g_sw, g_sh};
+    update(mode, scr);
+}
+
+static void on_bar_tap(int x)
+{
+    int i = x / BTN_W;
+    switch (i) {
+    case 0:
+        g_kbuf[0] = 0;
+        OpenKeyboard("Text for Obsidian", g_kbuf, sizeof g_kbuf - 1, 0, on_keyboard);
+        break;
+    case 1: agent_send("K Enter"); break;
+    case 2: agent_send("K Backspace"); break;
+    case 3: agent_send("K Escape"); break;
+    case 4: show_all("full"); break;
+    case 5: CloseApp(); break;
+    }
+}
+
+/* ---------- live ink ---------- */
+
+static int g_ptr_down, g_ptr_is_pen, g_ink, g_bar_press;
+static int g_lx, g_ly;
+static rect g_ink_box;          /* live ink not yet replaced by Obsidian's picture */
+static double g_ink_hold_until; /* no screen copies before this time */
+static double g_last_pen_ms = -1e12;
+static int g_seen_pen;
+static struct { long pts, strokes; double t0; } g_st;
+
+static void stamp_line(int x0, int y0, int x1, int y1, int w, rect *box)
+{
+    /* thick line with round ends, written straight into the canvas */
+    int r = w / 2, bx0 = (x0 < x1 ? x0 : x1) - r - 1, bx1 = (x0 > x1 ? x0 : x1) + r + 2;
+    int by0 = (y0 < y1 ? y0 : y1) - r - 1, by1 = (y0 > y1 ? y0 : y1) + r + 2;
+    rect b = {bx0, by0, bx1, by1};
+    b = r_clip(b, g_view);
+    if (!r_valid(b) || !g_cv.ok)
+        return;
+    float dx = (float)(x1 - x0), dy = (float)(y1 - y0), len2 = dx * dx + dy * dy;
+    float rr = (w * 0.5f) * (w * 0.5f);
+    for (int y = b.y0; y < b.y1; y++) {
+        unsigned char *row = g_cv.addr + (size_t)y * g_cv.stride;
+        for (int x = b.x0; x < b.x1; x++) {
+            float px = (float)(x - x0), py = (float)(y - y0);
+            float t = len2 > 0 ? (px * dx + py * dy) / len2 : 0;
+            if (t < 0) t = 0;
+            if (t > 1) t = 1;
+            float ex = px - t * dx, ey = py - t * dy;
+            if (ex * ex + ey * ey <= rr)
+                row[x] = 0;
+        }
+    }
+    *box = r_union(*box, b);
+    DynamicUpdateBW(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
+}
+
+static int ink_width(void)
+{
+    double w = g_pen_is_pen ? g_pen_w * cfg.ink_width_pct / 100.0 : 2.0;
+    int iw = (int)(w + 0.5);
+    return iw < cfg.ink_min_width ? cfg.ink_min_width : iw;
+}
+
+static int in_ink_zone(int vx, int vy)
+{
+    int hit = 0;
+    for (int i = 0; i < g_nzones && !hit; i++)
+        hit = r_has(g_zones[i], vx, vy);
+    for (int i = 0; i < g_nexcl && hit; i++)
+        if (r_has(g_excl[i], vx, vy))
+            hit = 0;
+    return hit;
+}
+
+/* pen data from InkView's touch record (see app/notes: raw 32-bit words) */
+static void touch_info(int *devtype, int *pressure, int *tx, int *ty, int *flags)
+{
+    *devtype = 0;
+    *pressure = 2000;
+    *tx = *ty = *flags = 0;
+    if (GetTouchContainerLength(0) == 0)
+        return;
+    const int *w = (const int *)GetLastTouchSection(0);
+    if (!w)
+        return;
+    *pressure = w[3];
+    *tx = w[4];
+    *ty = w[5];
+    *devtype = w[6];
+    *flags = w[7];
+}
+
+static void pointer(int type, int x, int y)
+{
+    double now = now_ms();
+    int devtype, pressure, tx, ty, flags;
+    touch_info(&devtype, &pressure, &tx, &ty, &flags);
+    int vx = x - g_view.x0, vy = y - g_view.y0;
+
+    if (type == EVT_POINTERDOWN) {
+        g_bar_press = y < BAR_H;
+        g_ptr_down = 0;
+        if (g_bar_press || !r_has(g_view, x, y))
+            return;
+        if (devtype == 2)
+            g_seen_pen = 1;
+        g_ptr_is_pen = devtype == 2;
+        if (!g_ptr_is_pen && g_seen_pen && now - g_last_pen_ms < cfg.palm_ms)
+            return; /* palm */
+        g_ptr_down = 1;
+        g_lx = x;
+        g_ly = y;
+        if (g_ptr_is_pen) {
+            int side = (flags & 0x20000) != 0;
+            g_last_pen_ms = now;
+            g_ink = cfg.live_ink && !side && in_ink_zone(vx, vy);
+            if (g_ink) {
+                g_ink_hold_until = 1e18;
+                stamp_line(x, y, x, y, ink_width(), &g_ink_box);
+                g_st.strokes++;
+            }
+            g_st.pts = 1;
+            g_st.t0 = now;
+            agent_send("P d %d %d %d %d %d %d", vx, vy, pressure, tx, ty, side);
+        } else {
+            agent_send("T d 0 %d %d", vx, vy);
+        }
+        return;
+    }
+    if (g_bar_press) {
+        if (type == EVT_POINTERUP) {
+            g_bar_press = 0;
+            if (y < BAR_H)
+                on_bar_tap(x);
+        }
+        return;
+    }
+    if (!g_ptr_down)
+        return;
+    if (g_ptr_is_pen) {
+        g_last_pen_ms = now;
+        if (type == EVT_POINTERUP) {
+            if (g_ink) {
+                stamp_line(g_lx, g_ly, x, y, ink_width(), &g_ink_box);
+                g_ink_hold_until = now + cfg.ink_hold_ms;
+            }
+            agent_send("P u %d %d 0 0 0 0", vx, vy);
+            if (cfg.log_points)
+                logf_("pen stroke: %ld points in %.0f ms (%.0f/s), live ink %d", g_st.pts, now - g_st.t0,
+                      now > g_st.t0 ? g_st.pts * 1000.0 / (now - g_st.t0) : 0.0, g_ink);
+            g_ink = 0;
+            g_ptr_down = 0;
+        } else {
+            if (x == g_lx && y == g_ly)
+                return;
+            if (g_ink)
+                stamp_line(g_lx, g_ly, x, y, ink_width(), &g_ink_box);
+            g_st.pts++;
+            agent_send("P m %d %d %d %d %d %d", vx, vy, pressure, tx, ty, (flags & 0x20000) != 0);
+        }
+    } else if (type == EVT_POINTERUP) {
+        agent_send("T u 0 %d %d", vx, vy);
+        g_ptr_down = 0;
+    } else if (x != g_lx || y != g_ly) {
+        agent_send("T m 0 %d %d", vx, vy);
+    }
+    g_lx = x;
+    g_ly = y;
+}
+
+/* ---------- periodic work ---------- */
+
+static rect g_settle;
+static double g_settle_at, g_last_fast, g_last_stat;
+static int g_shown;
+static int g_front = 1; /* another app is in front: draw nothing */
+
+static void flush_screen(double now)
+{
+    if (!fb_open())
+        return;
+    if (g_ink || now < g_ink_hold_until)
+        return; /* the pen is writing: live ink stays on top */
+    if (r_valid(g_ink_box)) {
+        /* the pen rested: Obsidian's picture of the strokes replaces live ink */
+        rect v = {g_ink_box.x0 - g_view.x0, g_ink_box.y0 - g_view.y0, g_ink_box.x1 - g_view.x0,
+                  g_ink_box.y1 - g_view.y0};
+        pending_add(v);
+        for (int i = 0; i < g_npending; i++)
+            update(cfg.settle_update, blit(g_pending[i]));
+        g_npending = 0;
+        g_ink_box = r_none();
+        g_last_fast = now;
+        return;
+    }
+    if (g_npending && now - g_last_fast >= cfg.fast_interval_ms) {
+        long view_area = (long)(g_view.x1 - g_view.x0) * (g_view.y1 - g_view.y0);
+        for (int i = 0; i < g_npending; i++) {
+            rect u = blit(g_pending[i]);
+            if (!r_valid(u))
+                continue;
+            long area = (long)(u.x1 - u.x0) * (u.y1 - u.y0);
+            if (area * 100 > view_area * cfg.big_area_pct) {
+                update(cfg.settle_update, u);
+            } else {
+                update(cfg.fast_update, u);
+                g_settle = r_union(g_settle, u);
+                g_settle_at = now + cfg.settle_ms;
+            }
+        }
+        g_npending = 0;
+        g_last_fast = now;
+    }
+    if (r_valid(g_settle) && !g_npending && now >= g_settle_at && !g_ptr_down) {
+        if (strcmp(cfg.fast_update, cfg.settle_update))
+            update(cfg.settle_update, g_settle);
+        g_settle = r_none();
+    }
+}
+
+static void tick(void)
+{
+    double now = now_ms();
+    if (g_sock < 0 && now - g_last_connect > 1000) {
+        g_last_connect = now;
+        if (agent_connect()) {
+            set_status("Connected");
+            g_shown = 0;
+        }
+    }
+    if (g_sock >= 0)
+        agent_read();
+    if (g_sock >= 0 && !g_shown && g_front && fb_open()) {
+        show_all("full");
+        g_shown = 1;
+    }
+    if (g_shown && g_front)
+        flush_screen(now);
+    if (g_bar_dirty && !g_ink && g_front)
+        draw_bar(1);
+    if (now - g_last_stat > 30000) {
+        g_last_stat = now;
+        logf_("stats: %ld change reports, %ld refreshes (call avg %.1f ms, max %.1f ms), %ld live strokes",
+              g_dmg_lines, g_upd.n, g_upd.n ? g_upd.sum / g_upd.n : 0.0, g_upd.max, g_st.strokes);
+    }
+    SetHardTimer("obs_tick", tick, cfg.poll_ms);
+}
+
+static int handler(int type, int par1, int par2)
+{
+    switch (type) {
+    case EVT_INIT:
+        g_font = OpenFont("DejaVuSans", 24, 1);
+        canvas_init();
+        g_ink_box = r_none();
+        g_settle = r_none();
+        break;
+    case EVT_HIDE:
+    case EVT_BACKGROUND:
+        g_front = 0;
+        logf_("in the background");
+        break;
+    case EVT_FOREGROUND:
+    case EVT_SHOW:
+        g_front = 1;
+        show_all("full");
+        g_shown = g_fb.map != NULL;
+        SetHardTimer("obs_tick", tick, cfg.poll_ms);
+        break;
+    case EVT_POINTERDOWN:
+    case EVT_POINTERMOVE:
+    case EVT_POINTERDRAG:
+    case EVT_POINTERUP:
+        pointer(type == EVT_POINTERDRAG ? EVT_POINTERMOVE : type, par1, par2);
+        return 1;
+    case EVT_EXIT:
+        logf_("exit");
+        break;
+    }
+    return 0;
+}
+
+int main(void)
+{
+    mkdir(LOG_DIR, 0755);
+    g_log = fopen(getenv("OBS_BRIDGE_LOG") ? getenv("OBS_BRIDGE_LOG") : LOG_DIR "/obsidian-bridge.log", "a");
+    cfg_load();
+    logf_("---- obsidian bridge 1 start: run_dir %s, fast %s, settle %s, live ink %d ----", cfg.run_dir,
+          cfg.fast_update, cfg.settle_update, cfg.live_ink);
+    InkViewMain(handler);
+    logf_("---- end ----");
+    return 0;
+}

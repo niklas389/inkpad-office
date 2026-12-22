@@ -1,0 +1,22 @@
+# Settings of obsidian.app. Copy to bridge.ini (same folder) and edit; restart the app.
+# fast_update: refresh used while the picture keeps changing (scrolling, menus):
+#   dynamic | dynamic_bw | a2 | partial | partial_bw
+fast_update=dynamic
+# settle_update: quality refresh once the picture is quiet: partial | full | none
+settle_update=partial
+fast_interval_ms=120
+settle_ms=450
+# changes larger than this share of the screen skip the fast refresh
+big_area_pct=30
+# live_ink=0 turns the direct pen drawing off: ink then appears only when
+# Obsidian has drawn it. Use it to compare the two.
+live_ink=1
+# how long the pen must rest before Obsidian's picture replaces the live ink
+ink_hold_ms=700
+ink_min_width=2
+# live ink width in percent of the plugin's pen width
+ink_width_pct=100
+# ignore finger touches this long after the pen (palm)
+palm_ms=1200
+# log_points=1 writes points per second of every pen stroke to the log
+log_points=1
