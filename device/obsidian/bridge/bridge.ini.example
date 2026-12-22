@@ -16,7 +16,11 @@ ink_hold_ms=700
 ink_min_width=2
 # live ink width in percent of the plugin's pen width
 ink_width_pct=100
-# ignore finger touches this long after the pen (palm)
-palm_ms=1200
 # log_points=1 writes points per second of every pen stroke to the log
 log_points=1
+# ignore finger touches this long after the pen lifted (the hand settling)
+# palm_ms=300
+# log_touch=1 writes every touch down and up with slot and device (pen/finger)
+log_touch=0
+# touch_history=0: use only the newest pen record per look (if strokes show stray points)
+touch_history=1

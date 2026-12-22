@@ -446,8 +446,10 @@ def main():
     pen_down = False
     stats = {"pen": 0, "dmg": 0}
     last_pen_up = [0.0]
+    touches = {}       # fingers that are down, by slot
     x_route = False    # the top window is not an Obsidian page
     gesture_x = False  # the current press goes to X
+    x_id = None        # which finger (or the pen) that press is
     log("agent up, screen %dx%d scale %.2f" % (dmg.w, dmg.h, SCALE))
 
     def to_bridge(line):
@@ -496,16 +498,19 @@ def main():
              "Delete": 0xFFFF}
 
     def handle(line):
-        nonlocal pen_down, zone_due, gesture_x
+        nonlocal pen_down, zone_due, gesture_x, x_id
         p = line.split(" ")
         c = p[0]
         if c in ("P", "T") and len(p) >= 5:
             # a native window (file dialog) is in front: it only takes X input
-            if p[1] == "d":
+            if p[1] == "d" and not touches and not gesture_x:
                 if not x_route:
                     dmg.fit_windows()  # a dropdown list may have opened just now
                 gesture_x = x_route or dmg.popups > 0
+                x_id = p[2] if c == "T" else "pen"
             if gesture_x:
+                if (p[2] if c == "T" else "pen") != x_id:
+                    return  # a second finger: nothing for a mouse to do
                 xy = (p[2], p[3]) if c == "P" else (p[3], p[4])
                 dmg.x_pointer(p[1], float(xy[0]), float(xy[1]))
                 if p[1] == "u":
@@ -540,12 +545,17 @@ def main():
             stats["pen"] += 1
             cdp.send("Input.dispatchMouseEvent", ev)
         elif c == "T" and len(p) >= 5:
-            ph = p[1]
-            pt = [{"x": float(p[3]) / SCALE, "y": float(p[4]) / SCALE, "id": int(p[2]),
-                   "radiusX": 4, "radiusY": 4, "force": 1}]
-            t = {"d": "touchStart", "m": "touchMove", "u": "touchEnd"}[ph]
-            cdp.send("Input.dispatchTouchEvent", {"type": t, "touchPoints": [] if ph == "u" else pt})
+            # DevTools wants every finger that is down with each event
+            ph, tid = p[1], int(p[2])
+            pt = {"x": float(p[3]) / SCALE, "y": float(p[4]) / SCALE, "id": tid,
+                  "radiusX": 4, "radiusY": 4, "force": 1}
             if ph == "u":
+                touches.pop(tid, None)
+            else:
+                touches[tid] = pt
+            t = {"d": "touchStart", "m": "touchMove", "u": "touchEnd"}[ph]
+            cdp.send("Input.dispatchTouchEvent", {"type": t, "touchPoints": list(touches.values())})
+            if ph == "u" and not touches:
                 zone_due = time.time() + 0.4
         elif c == "I":
             text = line[2:].replace("\\n", "\n").replace("\\\\", "\\")

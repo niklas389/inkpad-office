@@ -56,8 +56,10 @@ static struct {
     int poll_ms;
     int live_ink;           /* 0 = always wait for Obsidian (to compare) */
     int log_points;
+    int log_touch;          /* log every touch down and up with its slot and device */
+    int touch_history;      /* read all pen records since the last look, not only the newest */
 } cfg = {
-    "/tmp/obs/run", "dynamic", "partial", 120, 450, 30, 700, 2, 100, 1200, 20, 1, 0,
+    "/tmp/obs/run", "dynamic", "partial", 120, 450, 30, 700, 2, 100, 300, 20, 1, 0, 0, 1,
 };
 
 static FILE *g_log;
@@ -99,7 +101,7 @@ static void cfg_load(void)
 #define I(name) if (!strcmp(k, #name)) cfg.name = atoi(v)
         S(run_dir); S(fast_update); S(settle_update);  /* over-long values are cut */
         I(fast_interval_ms); I(settle_ms); I(big_area_pct); I(ink_hold_ms);
-        I(ink_min_width); I(ink_width_pct); I(palm_ms); I(poll_ms); I(live_ink); I(log_points);
+        I(ink_min_width); I(ink_width_pct); I(palm_ms); I(poll_ms); I(live_ink); I(log_points); I(log_touch); I(touch_history);
 #undef S
 #undef I
     }
@@ -550,7 +552,7 @@ static void on_bar_tap(int x)
 
 /* ---------- live ink ---------- */
 
-static int g_ptr_down, g_ptr_is_pen, g_ink, g_bar_press;
+static int g_ink, g_bar_press;
 static int g_lx, g_ly;
 static rect g_ink_box;          /* live ink not yet replaced by Obsidian's picture */
 static double g_ink_hold_until; /* no screen copies before this time */
@@ -603,62 +605,170 @@ static int in_ink_zone(int vx, int vy)
     return hit;
 }
 
-/* pen data from InkView's touch record (see app/notes: raw 32-bit words) */
-static void touch_info(int *devtype, int *pressure, int *tx, int *ty, int *flags)
+/*
+ * Touch input. InkView keeps a record per touch slot (see app/notes): raw
+ * 32-bit words [0] active [1] x [2] y [3] pressure [6] device (2 = pen,
+ * 1 = finger) [7] flags (0x20000 = pen side button) [8] time in ms.
+ * EVT_POINTER* only describes one pointer and does not say which device it
+ * is, so every slot is read here on each event and on each tick. That gives
+ * the pen even when the palm landed first, and two fingers for pinch zoom.
+ */
+#define SLOTS 5
+typedef struct {
+    int down, pen, ignored;
+    int x, y;
+    int ts;
+} slot_t;
+static slot_t g_slot[SLOTS];
+static int g_pen_down;
+static long g_hist_pts;
+
+static void pen_point(int phase, int x, int y, int pressure, int flags, double now)
 {
-    *devtype = 0;
-    *pressure = 2000;
-    *tx = *ty = *flags = 0;
-    if (GetTouchContainerLength(0) == 0)
-        return;
-    const int *w = (const int *)GetLastTouchSection(0);
-    if (!w)
-        return;
-    *pressure = w[3];
-    *tx = w[4];
-    *ty = w[5];
-    *devtype = w[6];
-    *flags = w[7];
+    int vx = x - g_view.x0, vy = y - g_view.y0;
+    int side = (flags & 0x20000) != 0;
+    g_last_pen_ms = now;
+    if (phase == 'd') {
+        g_seen_pen = 1;
+        g_pen_down = 1;
+        g_lx = x;
+        g_ly = y;
+        g_ink = cfg.live_ink && !side && in_ink_zone(vx, vy);
+        if (g_ink) {
+            g_stroke_at = now;
+            g_ink_hold_until = 1e18;
+            stamp_line(x, y, x, y, ink_width(), &g_ink_box);
+            g_st.strokes++;
+        }
+        g_st.pts = 1;
+        g_st.t0 = now;
+        agent_send("P d %d %d %d 0 0 %d", vx, vy, pressure, side);
+    } else if (phase == 'm') {
+        if (x == g_lx && y == g_ly)
+            return;
+        if (g_ink)
+            stamp_line(g_lx, g_ly, x, y, ink_width(), &g_ink_box);
+        g_st.pts++;
+        agent_send("P m %d %d %d 0 0 %d", vx, vy, pressure, side);
+        g_lx = x;
+        g_ly = y;
+    } else {
+        if (g_ink) {
+            stamp_line(g_lx, g_ly, x, y, ink_width(), &g_ink_box);
+            g_ink_hold_until = now + cfg.ink_hold_ms;
+            g_penup_at = now;
+        }
+        agent_send("P u %d %d 0 0 0 0", vx, vy);
+        if (cfg.log_points)
+            logf_("pen stroke: %ld points in %.0f ms (%.0f/s), live ink %d", g_st.pts, now - g_st.t0,
+                  now > g_st.t0 ? g_st.pts * 1000.0 / (now - g_st.t0) : 0.0, g_ink);
+        g_ink = 0;
+        g_pen_down = 0;
+    }
+}
+
+/* one record of one slot */
+static void slot_sample(int s, const int *w, double now)
+{
+    slot_t *t = &g_slot[s];
+    int active = w[0] != 0, x = w[1], y = w[2], pressure = w[3], dev = w[6], flags = w[7];
+    t->ts = w[8];
+    if (active && !t->down) {
+        t->down = 1;
+        t->pen = dev == 2;
+        t->x = x;
+        t->y = y;
+        /* the bar is handled by the pointer events; outside the view nothing happens */
+        t->ignored = !r_has(g_view, x, y);
+        if (!t->ignored && t->pen && g_pen_down)
+            t->ignored = 1;
+        /* a finger that lands while the pen writes, or right after it, is the hand */
+        if (!t->ignored && !t->pen && (g_pen_down || (g_seen_pen && now - g_last_pen_ms < cfg.palm_ms)))
+            t->ignored = 1;
+        if (cfg.log_touch)
+            logf_("touch down slot %d %s at %d,%d p=%d flags=0x%x%s", s, t->pen ? "pen" : "finger", x, y,
+                  pressure, flags, t->ignored ? " (ignored)" : "");
+        if (t->ignored)
+            return;
+        if (t->pen)
+            pen_point('d', x, y, pressure, flags, now);
+        else
+            agent_send("T d %d %d %d", s, x - g_view.x0, y - g_view.y0);
+    } else if (active && t->down) {
+        if (x == t->x && y == t->y)
+            return;
+        t->x = x;
+        t->y = y;
+        if (t->ignored)
+            return;
+        if (t->pen)
+            pen_point('m', x, y, pressure, flags, now);
+        else
+            agent_send("T m %d %d %d", s, x - g_view.x0, y - g_view.y0);
+    } else if (!active && t->down) {
+        t->down = 0;
+        if (cfg.log_touch)
+            logf_("touch up slot %d", s);
+        if (t->ignored)
+            return;
+        if (t->pen)
+            pen_point('u', t->x, t->y, 0, 0, now);
+        else
+            agent_send("T u %d %d %d", s, t->x - g_view.x0, t->y - g_view.y0);
+    }
+}
+
+static void slot_release(int s, double now)
+{
+    int w[12] = {0};
+    w[1] = g_slot[s].x;
+    w[2] = g_slot[s].y;
+    w[8] = g_slot[s].ts;
+    slot_sample(s, w, now);
+}
+
+static void scan_touch(double now)
+{
+    for (int s = 0; s < SLOTS; s++) {
+        slot_t *t = &g_slot[s];
+        unsigned int len = GetTouchContainerLength(s);
+        if (len == 0) {
+            if (t->down)
+                slot_release(s, now);
+            continue;
+        }
+        /* Records since the last look, oldest first, so a fast pen stroke keeps
+         * all its points. Only records with a newer time are taken; if the
+         * history is not usable the last record below still is. */
+        if (cfg.touch_history && t->down && t->pen && len > 1) {
+            unsigned int from = len > 64 ? len - 64 : 0;
+            for (unsigned int n = from; n + 1 < len; n++) {
+                const int *w = (const int *)GetTouchSection(s, n);
+                if (w && w[0] && w[6] == 2 && (int)(w[8] - t->ts) > 0) {
+                    g_hist_pts++;
+                    slot_sample(s, w, now);
+                }
+            }
+        }
+        const int *w = (const int *)GetLastTouchSection(s);
+        if (w)
+            slot_sample(s, w, now);
+    }
+}
+
+static int any_touch(void)
+{
+    for (int s = 0; s < SLOTS; s++)
+        if (g_slot[s].down && !g_slot[s].ignored)
+            return 1;
+    return 0;
 }
 
 static void pointer(int type, int x, int y)
 {
     double now = now_ms();
-    int devtype, pressure, tx, ty, flags;
-    touch_info(&devtype, &pressure, &tx, &ty, &flags);
-    int vx = x - g_view.x0, vy = y - g_view.y0;
-
-    if (type == EVT_POINTERDOWN) {
+    if (type == EVT_POINTERDOWN)
         g_bar_press = y < BAR_H;
-        g_ptr_down = 0;
-        if (g_bar_press || !r_has(g_view, x, y))
-            return;
-        if (devtype == 2)
-            g_seen_pen = 1;
-        g_ptr_is_pen = devtype == 2;
-        if (!g_ptr_is_pen && g_seen_pen && now - g_last_pen_ms < cfg.palm_ms)
-            return; /* palm */
-        g_ptr_down = 1;
-        g_lx = x;
-        g_ly = y;
-        if (g_ptr_is_pen) {
-            int side = (flags & 0x20000) != 0;
-            g_last_pen_ms = now;
-            g_ink = cfg.live_ink && !side && in_ink_zone(vx, vy);
-            if (g_ink) {
-                g_stroke_at = now;
-                g_ink_hold_until = 1e18;
-                stamp_line(x, y, x, y, ink_width(), &g_ink_box);
-                g_st.strokes++;
-            }
-            g_st.pts = 1;
-            g_st.t0 = now;
-            agent_send("P d %d %d %d %d %d %d", vx, vy, pressure, tx, ty, side);
-        } else {
-            agent_send("T d 0 %d %d", vx, vy);
-        }
-        return;
-    }
     if (g_bar_press) {
         if (type == EVT_POINTERUP) {
             g_bar_press = 0;
@@ -667,38 +777,19 @@ static void pointer(int type, int x, int y)
         }
         return;
     }
-    if (!g_ptr_down)
-        return;
-    if (g_ptr_is_pen) {
-        g_last_pen_ms = now;
-        if (type == EVT_POINTERUP) {
-            if (g_ink) {
-                stamp_line(g_lx, g_ly, x, y, ink_width(), &g_ink_box);
-                g_ink_hold_until = now + cfg.ink_hold_ms;
-                g_penup_at = now;
+    scan_touch(now);
+    if (type == EVT_POINTERUP) {
+        /* safety: InkView says a pointer lifted here; no slot may stay down there */
+        for (int s = 0; s < SLOTS; s++) {
+            slot_t *t = &g_slot[s];
+            int dx = t->x - x, dy = t->y - y;
+            if (t->down && dx * dx + dy * dy < 80 * 80) {
+                const int *w = GetTouchContainerLength(s) ? (const int *)GetLastTouchSection(s) : NULL;
+                if (!w || !w[0] || (w[1] == t->x && w[2] == t->y))
+                    slot_release(s, now);
             }
-            agent_send("P u %d %d 0 0 0 0", vx, vy);
-            if (cfg.log_points)
-                logf_("pen stroke: %ld points in %.0f ms (%.0f/s), live ink %d", g_st.pts, now - g_st.t0,
-                      now > g_st.t0 ? g_st.pts * 1000.0 / (now - g_st.t0) : 0.0, g_ink);
-            g_ink = 0;
-            g_ptr_down = 0;
-        } else {
-            if (x == g_lx && y == g_ly)
-                return;
-            if (g_ink)
-                stamp_line(g_lx, g_ly, x, y, ink_width(), &g_ink_box);
-            g_st.pts++;
-            agent_send("P m %d %d %d %d %d %d", vx, vy, pressure, tx, ty, (flags & 0x20000) != 0);
         }
-    } else if (type == EVT_POINTERUP) {
-        agent_send("T u 0 %d %d", vx, vy);
-        g_ptr_down = 0;
-    } else if (x != g_lx || y != g_ly) {
-        agent_send("T m 0 %d %d", vx, vy);
     }
-    g_lx = x;
-    g_ly = y;
 }
 
 /* ---------- periodic work ---------- */
@@ -758,7 +849,7 @@ static void flush_screen(double now)
         g_npending = 0;
         g_last_fast = now;
     }
-    if (r_valid(g_settle) && !g_npending && now >= g_settle_at && !g_ptr_down) {
+    if (r_valid(g_settle) && !g_npending && now >= g_settle_at && !any_touch()) {
         if (strcmp(cfg.fast_update, cfg.settle_update))
             update(cfg.settle_update, g_settle);
         g_settle = r_none();
@@ -777,6 +868,8 @@ static void tick(void)
     }
     if (g_sock >= 0)
         agent_read();
+    if (g_front && !g_bar_press)
+        scan_touch(now);
     if (g_sock >= 0 && !g_shown && g_front && fb_open()) {
         show_all("full");
         g_shown = 1;
@@ -818,6 +911,11 @@ static int handler(int type, int par1, int par2)
     case EVT_POINTERMOVE:
     case EVT_POINTERDRAG:
     case EVT_POINTERUP:
+    case EVT_MTSYNC:
+        if (type == EVT_MTSYNC) {
+            scan_touch(now_ms());
+            return 1;
+        }
         pointer(type == EVT_POINTERDRAG ? EVT_POINTERMOVE : type, par1, par2);
         return 1;
     case EVT_EXIT:
@@ -832,7 +930,7 @@ int main(void)
     mkdir(LOG_DIR, 0755);
     g_log = fopen(getenv("OBS_BRIDGE_LOG") ? getenv("OBS_BRIDGE_LOG") : LOG_DIR "/obsidian-bridge.log", "a");
     cfg_load();
-    logf_("---- obsidian bridge 3 start: run_dir %s, fast %s, settle %s, live ink %d ----", cfg.run_dir,
+    logf_("---- obsidian bridge 4 start: run_dir %s, fast %s, settle %s, live ink %d ----", cfg.run_dir,
           cfg.fast_update, cfg.settle_update, cfg.live_ink);
     InkViewMain(handler);
     logf_("---- end ----");

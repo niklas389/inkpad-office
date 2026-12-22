@@ -21,7 +21,7 @@ static icanvas cv = {W, H, W, 8, 0, W, 0, H, buf};
 static iv_handler hnd;
 static iv_timerproc tproc;
 static double tdue;
-static int touch[10], touch_n, running = 1;
+static int running = 1;
 static double t0;
 
 static double ms(void)
@@ -59,8 +59,6 @@ void PartialUpdateBW(int x, int y, int w, int h) { upd("PartialUpdateBW", x, y, 
 void DynamicUpdate(int x, int y, int w, int h) { upd("DynamicUpdate", x, y, w, h); }
 void DynamicUpdateBW(int x, int y, int w, int h) { upd("DynamicUpdateBW", x, y, w, h); }
 void DynamicUpdateA2(int x, int y, int w, int h) { upd("DynamicUpdateA2", x, y, w, h); }
-unsigned int GetTouchContainerLength(unsigned int i) { (void)i; return touch_n; }
-void *GetLastTouchSection(unsigned int i) { (void)i; return touch; }
 void SetHardTimer(const char *n, iv_timerproc p, int t) { (void)n; tproc = p; tdue = ms() + t; }
 void OpenKeyboard(const char *t, char *b, int m, int f, iv_keyboardhandler h)
 {
@@ -80,14 +78,25 @@ static void run_for(double d)
         usleep(1000);
     }
 }
-static void ptr(const char *dev, char ph, int x, int y, int pr)
+/* touch slots as InkView keeps them: a short history of records per slot */
+#define HIST 16
+static int slots[5][HIST][12], slot_n[5];
+unsigned int GetTouchContainerLength(unsigned int i) { return i < 5 ? slot_n[i] : 0; }
+void *GetLastTouchSection(unsigned int i) { return slot_n[i] ? slots[i][slot_n[i] - 1] : NULL; }
+void *GetTouchSection(unsigned int i, unsigned int n) { return n < (unsigned)slot_n[i] ? slots[i][n] : NULL; }
+static void ptr_slot(int s, const char *dev, char ph, int x, int y, int pr, int event)
 {
-    touch_n = 1;
-    touch[0] = ph != 'u'; touch[1] = x; touch[2] = y; touch[3] = pr;
-    touch[4] = 2000; touch[5] = 1800; /* raw values as on the device */
-    touch[6] = !strcmp(dev, "pen") ? 2 : 1; touch[7] = 65537;
-    hnd(ph == 'd' ? EVT_POINTERDOWN : ph == 'u' ? EVT_POINTERUP : EVT_POINTERMOVE, x, y);
+    if (ph == 'd') slot_n[s] = 0;
+    if (slot_n[s] == HIST) { memmove(slots[s][0], slots[s][1], sizeof slots[s][0] * (HIST - 1)); slot_n[s]--; }
+    int *t = slots[s][slot_n[s]++];
+    memset(t, 0, sizeof slots[s][0]);
+    t[0] = ph != 'u'; t[1] = x; t[2] = y; t[3] = pr;
+    t[4] = 2000; t[5] = 1800; /* raw values as on the device */
+    t[6] = !strcmp(dev, "pen") ? 2 : 1; t[7] = 65537; t[8] = (int)(ms() - t0);
+    if (event)
+        hnd(ph == 'd' ? EVT_POINTERDOWN : ph == 'u' ? EVT_POINTERUP : EVT_POINTERMOVE, x, y);
 }
+static void ptr(const char *dev, char ph, int x, int y, int pr) { ptr_slot(0, dev, ph, x, y, pr, 1); }
 void InkViewMain(iv_handler h)
 {
     char line[256], a[32], b[200];
@@ -109,6 +118,24 @@ void InkViewMain(iv_handler h)
             ptr("pen", 'u', x1, y1, 0);
         } else if (sscanf(line, "%31s %c %d %d %d", a, &ph, &x, &y, &pr) >= 4 &&
                    (!strcmp(a, "pen") || !strcmp(a, "finger"))) ptr(a, ph, x, y, pr);
+        else if (sscanf(line, "slot %d %31s %c %d %d", &n, a, &ph, &x, &y) == 5 && n >= 0 && n < 5)
+            ptr_slot(n, a, ph, x, y, 2000, n == 0);
+        else if (sscanf(line, "pinch %d %d %d %d", &x, &y, &x1, &y1) == 4) {
+            /* two fingers around x,y: spread goes from x1 to y1 pixels */
+            ptr_slot(0, "finger", 'd', x - x1 / 2, y, 0, 1);
+            run_for(30);
+            ptr_slot(1, "finger", 'd', x + x1 / 2, y, 0, 0);
+            for (int i = 1; i <= 20; i++) {
+                int sp = x1 + (y1 - x1) * i / 20;
+                run_for(25);
+                ptr_slot(0, "finger", 'm', x - sp / 2, y, 0, 1);
+                ptr_slot(1, "finger", 'm', x + sp / 2, y, 0, 0);
+            }
+            run_for(30);
+            ptr_slot(1, "finger", 'u', x + y1 / 2, y, 0, 0);
+            run_for(30);
+            ptr_slot(0, "finger", 'u', x - y1 / 2, y, 0, 1);
+        }
         else if (sscanf(line, "shot %199s", b) == 1) {
             FILE *f = fopen(b, "wb");
             fprintf(f, "P5 %d %d 255\n", W, H);

@@ -25,6 +25,7 @@ typedef struct icanvas_s {
 #define EVT_POINTERDOWN 30
 #define EVT_POINTERMOVE 31
 #define EVT_POINTERDRAG 44
+#define EVT_MTSYNC 39
 
 #define BLACK 0x000000
 #define WHITE 0xffffff
@@ -51,6 +52,7 @@ void DynamicUpdateA2(int x, int y, int w, int h);
 
 unsigned int GetTouchContainerLength(unsigned int index);
 void *GetLastTouchSection(unsigned int index);
+void *GetTouchSection(unsigned int index, unsigned int section);
 
 void SetHardTimer(const char *name, iv_timerproc tproc, int ms);
 void OpenKeyboard(const char *title, char *buffer, int maxlen, int flags, iv_keyboardhandler hproc);
