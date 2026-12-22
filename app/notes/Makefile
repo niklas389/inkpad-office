@@ -14,6 +14,7 @@ DEVICE_ROOT ?= $(HOME)/dump/fs
 CROSS       ?= arm-linux-gnueabihf-
 
 CXX  = $(CROSS)g++
+CC   = $(CROSS)gcc
 MOC  = $(QT_HOST)/libexec/moc
 RCC  = $(QT_HOST)/libexec/rcc
 QINC = $(QT_HOST)/include
@@ -26,16 +27,21 @@ CXXFLAGS = -std=c++17 -O2 -fPIC -march=armv7-a -mfpu=neon -mfloat-abi=hard -Wall
            -I$(CORE)/include -I. -Ibuild
 LDFLAGS  = -pie -rdynamic -L$(DLIB) -Wl,-rpath-link,$(DLIB) -Wl,--allow-shlib-undefined \
            -Wl,--as-needed -Wl,--hash-style=gnu
-LIBS     = -lQt6Network -lQt6Pdf -lQt6Test -lQt6Quick -lQt6Qml -lQt6Gui -lQt6Core -Wl,--no-as-needed -linkview -Wl,--as-needed
+LIBS     = -lQt6Network -lQt6Pdf -lQt6Test -lQt6Quick -lQt6Qml -lQt6Gui -lQt6Core -l:libz.so.1 -Wl,--no-as-needed -linkview -Wl,--as-needed
 
 CORE_SRC = $(wildcard $(CORE)/src/*.cpp)
-APP_SRC  = main.cpp notesbackend.cpp pagecanvas.cpp inkbridge.cpp themeicons.cpp pdfpages.cpp
-MOC_HDR  = notesbackend.h pagecanvas.h
+APP_SRC  = main.cpp notesbackend.cpp pagecanvas.cpp inkbridge.cpp themeicons.cpp pdfpages.cpp \
+           fnengine.cpp vaultnotebook.cpp markdownview.cpp livesync.cpp
+MOC_HDR  = notesbackend.h pagecanvas.h fnengine.h vaultnotebook.h markdownview.h livesync.h
+QJS      = quickjs libregexp libunicode dtoa
 OBJS = $(patsubst %.cpp,build/%.o,$(APP_SRC)) \
        $(patsubst $(CORE)/src/%.cpp,build/core_%.o,$(CORE_SRC)) \
-       $(patsubst %.h,build/moc_%.o,$(MOC_HDR)) build/qrc_notes.o
+       $(patsubst %.h,build/moc_%.o,$(MOC_HDR)) $(QJS:%=build/qjs_%.o) build/qrc_notes.o
 
 OUT = build/inkpad-notes.app
+
+.DELETE_ON_ERROR:
+.SECONDARY:
 
 all: $(OUT)
 
@@ -45,7 +51,7 @@ build:
 build/moc_%.cpp: %.h | build
 	$(MOC) $(DEFS) -I$(QINC) $< -o $@
 
-build/qrc_notes.cpp: notes.qrc $(wildcard qml/*.qml) $(wildcard icons/*.svg) | build
+build/qrc_notes.cpp: notes.qrc $(wildcard qml/*.qml) $(wildcard icons/*.svg) finenotes/finenotes.js | build
 	$(RCC) --no-zstd -name notes notes.qrc -o $@
 
 CORE_HDR = $(wildcard $(CORE)/include/inkcore/*.h)
@@ -56,7 +62,11 @@ build/%.o: %.cpp $(wildcard *.h) $(CORE_HDR) | build
 build/core_%.o: $(CORE)/src/%.cpp $(CORE_HDR) | build
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-build/moc_%.o: build/moc_%.cpp
+# third-party code, unchanged: its warnings are not ours
+build/qjs_%.o: quickjs/%.c $(wildcard quickjs/*.h) | build
+	$(CC) -O2 -fPIC -D_GNU_SOURCE -w -march=armv7-a -mfpu=neon -mfloat-abi=hard -c $< -o $@
+
+build/moc_%.o: build/moc_%.cpp %.h $(CORE_HDR)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 build/qrc_notes.o: build/qrc_notes.cpp

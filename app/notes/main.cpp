@@ -4,6 +4,7 @@
 // setuid allowed, libinkview linked at start, explicitly sized root window.
 #include <QDateTime>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
@@ -30,6 +31,8 @@
 #include "themeicons.h"
 #include "notesbackend.h"
 #include "pagecanvas.h"
+#include "livesync.h"
+#include "markdownview.h"
 #include <QQuickImageProvider>
 #include <QLocalServer>
 #include <QLocalSocket>
@@ -181,6 +184,7 @@ int main(int argc, char *argv[]) {
     qInfo() << "platform" << QGuiApplication::platformName() << "Qt" << qVersion();
 
     qmlRegisterType<PageCanvas>("InkNotes", 1, 0, "PageCanvas");
+    qmlRegisterType<MarkdownView>("InkNotes", 1, 0, "MarkdownView");
     qmlRegisterUncreatableType<NotesBackend>("InkNotes", 1, 0, "NotesBackend", QStringLiteral("use 'notes'"));
     // Single instance. InkView's NewTask does not start a second copy (or pass
     // new arguments) while the app runs, so a new start, or the launcher, asks
@@ -196,6 +200,9 @@ int main(int argc, char *argv[]) {
         }
     }
     NotesBackend backend;
+    LiveSync sync(backend.vaultRoot());
+    QObject::connect(&sync, &LiveSync::filesArrived, &backend, [&backend] { if (!backend.isOpen()) backend.refresh(); });
+    sync.start();
     QLocalServer instanceServer;
     QLocalServer::removeServer(QStringLiteral("inkpad-notes"));  // stale socket after a crash
     if (!instanceServer.listen(QStringLiteral("inkpad-notes")))
@@ -224,6 +231,7 @@ int main(int argc, char *argv[]) {
     engine.addImageProvider(QStringLiteral("thumb"), new ThumbProvider(&backend));
     engine.rootContext()->setContextProperty(QStringLiteral("panelHeight"), inkbridge::panel_height());
     engine.rootContext()->setContextProperty(QStringLiteral("notes"), &backend);
+    engine.rootContext()->setContextProperty(QStringLiteral("sync"), &sync);
     QObject::connect(&engine, &QQmlApplicationEngine::warnings, [](const QList<QQmlError> &w) {
         for (const auto &e : w) qWarning().noquote() << "qml:" << e.toString();
     });
@@ -470,6 +478,130 @@ int main(int argc, char *argv[]) {
                     QCoreApplication::quit();
                 });
             });
+        });
+    }
+    if (qEnvironmentVariableIsSet("INKNOTES_VAULTTEST")) {
+        // Edits a FineNotes notebook (its path) the way a person would; the
+        // result is then compared with FineNotes' own code. Screenshots go to INKNOTES_SHOTS.<n>.png
+        QTimer::singleShot(1000, &app, [&engine, &backend] {
+            auto *w = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+            QQuickItem *c = nullptr;
+            std::function<void(QQuickItem *)> find = [&](QQuickItem *it) {
+                if (it->objectName() == QLatin1String("canvas")) c = it;
+                for (QQuickItem *ch : it->childItems()) find(ch);
+            };
+            if (w) find(w->contentItem());
+            if (!c) return;
+            const auto shot = [w](int n) {
+                QCoreApplication::processEvents();
+                if (qEnvironmentVariableIsSet("INKNOTES_SHOTS")) w->grabWindow().save(qEnvironmentVariable("INKNOTES_SHOTS") + QStringLiteral(".%1.png").arg(n));
+            };
+            // pen path in page units
+            const auto pen = [&, w, c](const QList<QPointF> &pts) {
+                const inkcore::Page *p = backend.page();
+                const double fit = std::min(c->width() / p->width, c->height() / p->height), ox = std::round((c->width() - p->width * fit) / 2);
+                for (int i = 0; i <= pts.size(); i++) {
+                    const QPointF at = c->mapToScene(pts[std::min<qsizetype>(i, pts.size() - 1)] * fit + QPointF(ox, 0));
+                    const auto type = i == 0 ? QEvent::MouseButtonPress : i == pts.size() ? QEvent::MouseButtonRelease : QEvent::MouseMove;
+                    QMouseEvent e(type, at, at, w->mapToGlobal(at), Qt::LeftButton, i == pts.size() ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+                    QCoreApplication::sendEvent(w, &e);
+                }
+            };
+            const auto wave = [](double x, double y) { QList<QPointF> l; for (int i = 0; i <= 24; i++) l << QPointF(x + i * 12, y + 25 * std::sin(i * 0.7)); return l; };
+            const auto n = [&backend] { return (int)backend.page()->layers[0].strokes.size(); };
+            backend.openNotebook(qEnvironmentVariable("INKNOTES_VAULTTEST"));
+            if (!backend.isOpen()) { qWarning() << "vaulttest: not opened," << backend.status(); QCoreApplication::exit(1); return; }
+            qInfo() << "vaulttest: pages" << backend.pageCount() << "strokes" << n() << "edit" << backend.canEdit() << backend.readOnlyReason() << "template" << backend.templateName();
+            if (qEnvironmentVariableIsSet("INKNOTES_SHOTS"))
+                for (int i = 0; i < backend.pageCount() && i < 12; i++) { backend.goToPage(i); shot(i); }
+            backend.goToPage(0);
+            const QStringList steps = qEnvironmentVariable("INKNOTES_STEPS", QStringLiteral("draw,erase,move,undo,copypage,addpage,template,wait")).split(',');
+            for (const QString &step : steps) {
+                const int before = n();
+                if (step == QLatin1String("draw")) {
+                    for (const char *tool : {"ballpoint", "fineliner", "marker", "highlighter", "pencil", "calligraphy"}) {
+                        backend.setTool(QString::fromLatin1(tool));
+                        pen(wave(1000, 900 + 80 * (n() - before)));
+                    }
+                } else if (step == QLatin1String("erase")) {
+                    backend.setMode(QStringLiteral("eraseArea"));
+                    pen({{1100, 860}, {1100, 1000}});  // through two of the new ones
+                    backend.setMode(QStringLiteral("erase"));
+                    pen({{1150, 1050}, {1150, 1070}});  // the marker line
+                } else if (step == QLatin1String("eraseall")) {
+                    backend.setMode(QStringLiteral("eraseArea"));
+                    for (int x = 60; x < 1400; x += 260) pen({{double(x), 20}, {double(x), 1900}});
+                } else if (step == QLatin1String("moveall")) {
+                    backend.setMode(QStringLiteral("lasso"));
+                    pen({{2, 2}, {1400, 2}, {1400, 1970}, {2, 1970}, {2, 2}});
+                    backend.transformSelection(inkcore::Affine::translate(20, 30));
+                    backend.clearSelection();
+                } else if (step == QLatin1String("move")) {
+                    backend.setMode(QStringLiteral("lasso"));
+                    pen({{960, 1100}, {1380, 1100}, {1380, 1400}, {960, 1400}, {960, 1100}});
+                    backend.transformSelection(inkcore::Affine::translate(-300, 0));
+                    backend.copySelection();
+                    backend.paste();
+                    backend.clearSelection();
+                } else if (step == QLatin1String("undo")) backend.undo();
+                else if (step == QLatin1String("redo")) backend.redo();
+                else if (step == QLatin1String("copypage")) backend.duplicatePageAt(backend.pageIndex());
+                else if (step == QLatin1String("addpage")) backend.addPage();
+                else if (step == QLatin1String("last")) backend.goToPage(backend.pageCount() - 1);
+                else if (step == QLatin1String("first")) backend.goToPage(0);
+                else if (step == QLatin1String("deletepage")) backend.deletePage();
+                else if (step == QLatin1String("firsttoend")) backend.movePage(0, backend.pageCount() - 1);
+                else if (step == QLatin1String("template")) backend.setTemplate(QStringLiteral("grid"), 2);
+                else if (step == QLatin1String("wait")) {
+                    QElapsedTimer t;
+                    t.start();
+                    while (t.elapsed() < 6000) QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+                } else if (step == QLatin1String("pdf")) qInfo() << backend.exportPdf();
+                qInfo().noquote() << "vaulttest:" << step << "strokes" << before << "->" << n() << "page" << backend.pageIndex() + 1 << "of" << backend.pageCount() << backend.status();
+            }
+            shot(20);
+            backend.closeNotebook();
+            qInfo() << "vaulttest: done" << backend.status();
+            QCoreApplication::quit();
+        });
+    }
+    if (qEnvironmentVariableIsSet("INKNOTES_TOUR")) {
+        // Screenshots of the vault's screens: INKNOTES_TOUR.<n>.png; INKNOTES_NOTE is an ordinary note
+        QTimer::singleShot(1000, &app, [&engine, &backend, &sync] {
+            auto *w = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+            int k = 0;
+            const auto shot = [w, &k] {
+                for (int i = 0; i < 5; i++) QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+                w->grabWindow().save(qEnvironmentVariable("INKNOTES_TOUR") + QStringLiteral(".%1.png").arg(k++));
+            };
+            const auto item = [w](const char *name) { return w->findChild<QQuickItem *>(QLatin1String(name)); };
+            shot();
+            backend.openVault();
+            shot();
+            backend.openDocument(qEnvironmentVariable("INKNOTES_NOTE"));
+            shot();
+            if (auto *v = item("noteView")) {
+                qInfo() << "tour: note pages" << v->property("pages").toInt();
+                v->setProperty("page", 1);
+                shot();
+            }
+            backend.closeDocument();
+            backend.createNotebook(QStringLiteral("Tour: new #1"));
+            qInfo() << "tour: created" << backend.isOpen() << backend.title() << backend.canEdit() << backend.pageCount() << backend.templateName() << backend.status();
+            if (auto *pk = item("picker")) {
+                pk->setProperty("visible", true);
+                shot();
+                pk->setProperty("visible", false);
+            }
+            backend.setTemplate(QStringLiteral("dotted"), 1);
+            shot();
+            backend.closeNotebook();
+            if (auto *d = item("syncDialog")) {
+                d->setProperty("visible", true);
+                shot();
+            }
+            qInfo() << "tour: done" << sync.state();
+            QCoreApplication::quit();
         });
     }
     if (qEnvironmentVariableIsSet("INKNOTES_SCREENSHOT")) {

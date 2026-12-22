@@ -47,6 +47,8 @@ public:
 
     // pages
     size_t add_page(size_t after, Template t);
+    size_t insert_page(size_t after, Page p);
+    void set_paper(size_t page, std::string paper);
     void delete_page(size_t page);
     void move_page(size_t from, size_t to);
     void set_template(size_t page, Template t, float spacing);

@@ -13,10 +13,14 @@ Window {
     // the PocketBook status bar covers the bottom panelHeight pixels
     Library {
         anchors { fill: parent; bottomMargin: panelHeight }
-        visible: !notes.isOpen
+        visible: !notes.isOpen && notes.docPath === ""
     }
     Editor {
         anchors { fill: parent; bottomMargin: panelHeight }
         visible: notes.isOpen
+    }
+    NoteView {
+        anchors { fill: parent; bottomMargin: panelHeight }
+        visible: !notes.isOpen && notes.docPath !== ""
     }
 }

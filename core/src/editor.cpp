@@ -179,6 +179,7 @@ int Editor::erase_area(size_t page, size_t layer, const std::vector<PointF> &pat
             if (run.size() >= 2) {
                 auto piece = std::make_shared<Stroke>(*sp);
                 piece->samples = std::move(run);
+                piece->cut = true;
                 out.push_back(std::move(piece));
             }
             run.clear();
@@ -272,8 +273,6 @@ Selection Editor::paste(size_t page, size_t layer, const std::vector<StrokePtr> 
 }
 
 size_t Editor::add_page(size_t after, Template t) {
-    auto before = nb_.pages;
-    size_t at = std::min(after + 1, nb_.pages.size());
     Page p = new_page(t);
     if (!nb_.pages.empty()) {
         const Page &ref = nb_.pages[std::min(after, nb_.pages.size() - 1)];
@@ -281,6 +280,12 @@ size_t Editor::add_page(size_t after, Template t) {
         p.height = ref.height;
         p.tmpl_spacing = ref.tmpl_spacing;
     }
+    return insert_page(after, std::move(p));
+}
+
+size_t Editor::insert_page(size_t after, Page p) {
+    auto before = nb_.pages;
+    size_t at = std::min(after + 1, nb_.pages.size());
     nb_.pages.insert(nb_.pages.begin() + (long)at, std::move(p));
     commit_notebook(std::move(before));
     return at;
@@ -305,6 +310,7 @@ void Editor::move_page(size_t from, size_t to) {
 size_t Editor::duplicate_page(size_t page) {
     auto before = nb_.pages;
     Page copy = nb_.pages[page];
+    copy.copied_from = copy.id;
     copy.id = new_id();
     for (Layer &l : copy.layers) l.id = new_id();
     nb_.pages.insert(nb_.pages.begin() + (long)page + 1, std::move(copy));
@@ -316,6 +322,12 @@ void Editor::set_template(size_t page, Template t, float spacing) {
     Page before = nb_.pages[page];
     nb_.pages[page].tmpl = t;
     if (spacing > 0) nb_.pages[page].tmpl_spacing = spacing;
+    commit_page(page, std::move(before), true);
+}
+
+void Editor::set_paper(size_t page, std::string paper) {
+    Page before = nb_.pages[page];
+    nb_.pages[page].paper = std::move(paper);
     commit_page(page, std::move(before), true);
 }
 

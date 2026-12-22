@@ -22,7 +22,30 @@ Rectangle {
         anchors { left: parent.left; right: parent.right; top: parent.top; margins: 24 }
         spacing: 14
         Text { text: "Page template"; font.pixelSize: 30; font.bold: true }
+        // FineNotes' own templates for a notebook of the vault
+        Repeater {
+            model: notes.vaultNotebook ? notes.vaultTemplates : []
+            Column {
+                required property var modelData
+                spacing: 8
+                Text { text: modelData.title; font.pixelSize: 22; color: "#444444" }
+                Flow {
+                    width: col.width
+                    spacing: 10
+                    Repeater {
+                        model: modelData.items
+                        Btn {
+                            required property var modelData
+                            text: modelData.name
+                            active: notes.templateName === modelData.kind
+                            onClicked: notes.setTemplate(modelData.kind, notes.templateSpacing)
+                        }
+                    }
+                }
+            }
+        }
         Flow {
+            visible: !notes.vaultNotebook
             width: parent.width
             spacing: 10
             Repeater {

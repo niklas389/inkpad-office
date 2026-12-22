@@ -5,6 +5,7 @@
 
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QDir>
 #include <QFile>
 #include <QRegularExpression>
@@ -31,7 +32,12 @@ static const float kBaseWidth[] = {3.5f, 3.0f, 10.0f, 28.0f, 4.0f, 10.0f};
 static const float kSizeFactor[] = {0.6f, 1.0f, 1.8f};
 static const float kSpacings[3] = {45, 60, 80};  // template line spacing: small, medium, large
 
-NotesBackend::NotesBackend(QObject *parent) : QObject(parent) {
+static const double kVaultSpacings[3] = {0.75, 1, 1.33};  // of the FineNotes template's own spacing
+
+NotesBackend::NotesBackend(QObject *parent)
+    : QObject(parent), m_vault(QDir::cleanPath(qEnvironmentVariable("INKNOTES_VAULT", QStringLiteral("/mnt/ext1/Vault")))) {
+    m_poll.setInterval(qEnvironmentVariableIntValue("INKNOTES_POLL_MS") > 0 ? qEnvironmentVariableIntValue("INKNOTES_POLL_MS") : 4000);
+    connect(&m_poll, &QTimer::timeout, this, &NotesBackend::reloadVault);
     m_root = qEnvironmentVariable("INKNOTES_DIR", QStringLiteral("/mnt/ext1/Notes"));
     QDir().mkpath(m_root);
     loadSettings();
@@ -61,7 +67,11 @@ void NotesBackend::loadSettings() {
     const QString tn = st.value(QStringLiteral("template/name")).toString();
     if (template_from_name(tn.toStdString(), t)) m_newTemplate = tn;
     m_newSpacing = std::clamp(st.value(QStringLiteral("template/spacing"), 1).toInt(), 0, 2);
+    m_vaultKind = st.value(QStringLiteral("template/vault_kind"), m_vaultKind).toString();
+    m_vaultSpacing = std::clamp(st.value(QStringLiteral("template/vault_spacing"), 1).toInt(), 0, 2);
 }
+
+NotesBackend::~NotesBackend() = default;
 
 void NotesBackend::saveSettings() const {
     QSettings st(settingsFile(), QSettings::IniFormat);
@@ -70,6 +80,8 @@ void NotesBackend::saveSettings() const {
     st.setValue(QStringLiteral("pen/eraser"), m_lastEraser);
     st.setValue(QStringLiteral("template/name"), m_newTemplate);
     st.setValue(QStringLiteral("template/spacing"), m_newSpacing);
+    st.setValue(QStringLiteral("template/vault_kind"), m_vaultKind);
+    st.setValue(QStringLiteral("template/vault_spacing"), m_vaultSpacing);
 }
 
 void NotesBackend::setStatus(const QString &s) {
@@ -80,7 +92,7 @@ void NotesBackend::setStatus(const QString &s) {
 // Library: the folder tree under m_root. A directory with notebook.json is a
 // notebook; any other directory is a folder (except Export/ at the top).
 QString NotesBackend::currentDir() const {
-    return m_dir.isEmpty() ? m_root : m_root + '/' + m_dir;
+    return m_dir.isEmpty() ? libraryRoot() : libraryRoot() + '/' + m_dir;
 }
 
 bool NotesBackend::isNotebookDir(const QString &path) {
@@ -89,6 +101,7 @@ bool NotesBackend::isNotebookDir(const QString &path) {
 
 void NotesBackend::refresh() {
     if (!m_dir.isEmpty() && !QFileInfo(currentDir()).isDir()) m_dir.clear();
+    if (m_inVault) return refreshVault();
     QVariantList folders, list;
     QDir dir(currentDir());
     for (const QFileInfo &fi : dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name | QDir::IgnoreCase)) {
@@ -125,13 +138,19 @@ void NotesBackend::refresh() {
 }
 
 void NotesBackend::openFolder(const QString &path) {
-    if (path != m_root && !path.startsWith(m_root + '/')) return;
-    m_dir = path == m_root ? QString() : path.mid(m_root.size() + 1);
+    const bool vault = path == m_vault.root() || path.startsWith(m_vault.root() + '/');
+    const QString root = vault ? m_vault.root() : m_root;
+    if (path != root && !path.startsWith(root + '/')) return;
+    m_inVault = vault;
+    m_dir = path == root ? QString() : path.mid(root.size() + 1);
     refresh();
 }
 
 void NotesBackend::upFolder() {
-    if (m_dir.isEmpty()) return;
+    if (m_dir.isEmpty()) {
+        if (m_inVault) openFolder(m_root);
+        return;
+    }
     int i = m_dir.lastIndexOf('/');
     m_dir = i < 0 ? QString() : m_dir.left(i);
     refresh();
@@ -139,7 +158,8 @@ void NotesBackend::upFolder() {
 
 static QString cleanName(QString name, const QString &fallback) {
     name = name.trimmed();
-    name.replace(QRegularExpression(QStringLiteral("[/\\\\:*?\"<>|\\x00-\\x1f]")), QStringLiteral("_"));
+    // also the characters Obsidian allows in no link
+    name.replace(QRegularExpression(QStringLiteral("[/\\\\:*?\"<>|#^\\[\\]\\x00-\\x1f]")), QStringLiteral("_"));
     if (name.isEmpty() || name.startsWith('.')) name = fallback;
     return name;
 }
@@ -232,6 +252,21 @@ void NotesBackend::createNotebook(const QString &title) {
     QString t = title.trimmed().isEmpty()
                     ? QStringLiteral("Notes %1").arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm")))
                     : title.trimmed();
+    if (m_inVault) {
+        t = cleanName(t, QStringLiteral("Notebook"));
+        QString file = currentDir() + '/' + t + QStringLiteral(".notebook.md");
+        for (int i = 2; QFileInfo::exists(file); i++) file = currentDir() + '/' + t + QStringLiteral(" %1.notebook.md").arg(i);
+        const QJsonObject r = fineNotes()->call("create", {{QStringLiteral("title"), Vault::titleOf(file)}, {QStringLiteral("iso"), QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
+                                                           {QStringLiteral("kind"), m_vaultKind}, {QStringLiteral("spacing"), kVaultSpacings[m_vaultSpacing]}});
+        if (r[QStringLiteral("text")].toString().isEmpty() || !VaultNotebook::writeFile(file, r[QStringLiteral("text")].toString().toUtf8())) {
+            setStatus(QStringLiteral("Cannot create the notebook"));
+            return;
+        }
+        m_vault.forget();
+        refresh();
+        openNotebook(file);
+        return;
+    }
     Notebook nb = new_notebook(t.toStdString());
     Template tmpl = Template::Lined;
     template_from_name(m_newTemplate.toStdString(), tmpl);
@@ -247,7 +282,19 @@ void NotesBackend::createNotebook(const QString &title) {
     openNotebook(folder);
 }
 
+void NotesBackend::openSoon(const QString &folder) {
+    if (m_opening) return;
+    m_opening = true;
+    setStatus(QStringLiteral("Opening ..."));
+    QTimer::singleShot(120, this, [this, folder] {
+        openNotebook(folder);
+        m_opening = false;
+    });
+}
+
 void NotesBackend::openNotebook(const QString &folder) {
+    if (m_nb) closeNotebook();
+    if (folder.startsWith(m_vault.root() + '/')) return openVaultNotebook(folder);
     auto nb = std::make_unique<Notebook>();
     std::string err;
     if (!load_notebook(folder.toStdString(), *nb, &err)) {
@@ -278,11 +325,26 @@ void NotesBackend::goHome() {
 QString NotesBackend::lastNotebook() const {
     QSettings st(settingsFile(), QSettings::IniFormat);
     const QString f = st.value(QStringLiteral("state/last_notebook")).toString();
+    if (f.startsWith(m_vault.root() + '/') && QFile::exists(f)) return f;
     return !f.isEmpty() && QFile::exists(f + QStringLiteral("/notebook.json")) ? f : QString();
 }
 
 void NotesBackend::closeNotebook() {
     save();
+    if (m_vn) {
+        m_poll.stop();
+        m_vn->finish();
+        // the answers of the last saves are still in the event queue: ask directly
+        if (m_vn->saveFailed()) {
+            m_resave = true;
+            save();
+            m_vn->finish();
+            if (m_vn->saveFailed()) setStatus(QStringLiteral("The last changes could not be saved"));
+        }
+        m_vn.reset();
+        m_saving = 0;
+        m_resave = false;
+    }
     m_ed.reset();
     m_nb.reset();
     m_sel = {};
@@ -299,16 +361,17 @@ void NotesBackend::deleteNotebook(const QString &folder) {
 QString NotesBackend::exportPdfOf(const QString &folder) {
     Notebook nb;
     std::string err;
-    if (!load_notebook(folder.toStdString(), nb, &err)) return {};
+    if (m_vn && folder == m_folder) nb = *m_nb;
+    else if (!load_notebook(folder.toStdString(), nb, &err)) return {};
     QString dir = m_root + QStringLiteral("/Export");
     QDir().mkpath(dir);
-    QString name = QFileInfo(folder).fileName() + QStringLiteral(".pdf");
+    QString name = (m_vn ? Vault::titleOf(folder) : QFileInfo(folder).fileName()) + QStringLiteral(".pdf");
     QFile f(dir + '/' + name);
     if (!f.open(QIODevice::WriteOnly)) {
         setStatus(QStringLiteral("Cannot write %1").arg(f.fileName()));
         return {};
     }
-    bool hasBackground = false;
+    bool hasBackground = m_vn && folder == m_folder;
     for (const Page &p : nb.pages) hasBackground |= !backgroundFile(p, folder).isEmpty();
     if (!hasBackground) {
         std::string pdf = export_pdf(nb);
@@ -347,6 +410,7 @@ QString NotesBackend::exportPdf() {
 QString NotesBackend::title() const { return m_nb ? QString::fromStdString(m_nb->title) : QString(); }
 int NotesBackend::pageCount() const { return m_nb ? (int)m_nb->pages.size() : 0; }
 QString NotesBackend::templateName() const {
+    if (m_vn) return m_vn->paperKind(m_nb->pages[m_page]);
     return m_nb ? QString::fromLatin1(template_name(m_nb->pages[m_page].tmpl)) : QString();
 }
 Page *NotesBackend::page() { return m_nb ? &m_nb->pages[m_page] : nullptr; }
@@ -385,6 +449,7 @@ void NotesBackend::setSizeIndex(int s) {
 
 void NotesBackend::save() {
     if (!m_nb || !m_ed) return;
+    if (m_vn) return saveVault();
     std::string err;
     bool ok = true;
     for (const Page &p : m_nb->pages)
@@ -422,15 +487,19 @@ void NotesBackend::prevPage() {
     }
 }
 void NotesBackend::addPage() {
-    if (!m_ed) return;
-    m_page = m_ed->add_page(m_page, m_nb->pages[m_page].tmpl);
+    insertPageAfter((int)m_page);
+}
+void NotesBackend::insertPageAfter(int i) {
+    if (!m_ed || i < 0 || i >= pageCount() || !canEditPages()) return;
+    m_page = m_vn ? m_ed->insert_page((size_t)i, m_vn->pageAfter(*m_nb, (size_t)i))
+                  : m_ed->add_page((size_t)i, m_nb->pages[(size_t)i].tmpl);
     clearSelection();
     save();
     emit pageChanged();
     emit historyChanged();
 }
 void NotesBackend::deletePage() {
-    if (!m_ed) return;
+    if (!m_ed || !canEditPages()) return;
     m_ed->delete_page(m_page);
     if (m_page >= m_nb->pages.size()) m_page = m_nb->pages.size() - 1;
     clearSelection();
@@ -441,12 +510,26 @@ void NotesBackend::deletePage() {
 
 int NotesBackend::templateSpacing() const {
     if (!m_nb) return 1;
+    if (m_vn) {
+        const double f = m_vn->paperSpacing(m_nb->pages[m_page]);
+        return f < 0.88 ? 0 : f < 1.17 ? 1 : 2;
+    }
     float sp = m_nb->pages[m_page].tmpl_spacing;
     return sp < 52 ? 0 : sp < 70 ? 1 : 2;
 }
 
 void NotesBackend::setTemplate(const QString &name, int spacingIndex) {
-    if (!m_ed) return;
+    if (!m_ed || !canEdit()) return;
+    if (m_vn) {
+        m_vaultKind = name;
+        m_vaultSpacing = std::clamp(spacingIndex, 0, 2);
+        saveSettings();
+        m_ed->set_paper(m_page, m_vn->withTemplate(m_nb->pages[m_page], name, kVaultSpacings[m_vaultSpacing]));
+        save();
+        emit pageChanged();
+        emit historyChanged();
+        return;
+    }
     Template t;
     if (!template_from_name(name.toStdString(), t)) return;
     m_ed->set_template(m_page, t, kSpacings[std::clamp(spacingIndex, 0, 2)]);
@@ -468,7 +551,7 @@ void NotesBackend::cycleTemplate() {
 }
 
 void NotesBackend::undo() {
-    if (!m_ed || !m_ed->undo()) return;
+    if (!m_ed || (m_vn && !m_vn->why().isEmpty()) || !m_ed->undo()) return;
     if (m_page >= m_nb->pages.size()) m_page = m_nb->pages.size() - 1;
     clearSelection();
     save();
@@ -476,7 +559,7 @@ void NotesBackend::undo() {
     emit historyChanged();
 }
 void NotesBackend::redo() {
-    if (!m_ed || !m_ed->redo()) return;
+    if (!m_ed || (m_vn && !m_vn->why().isEmpty()) || !m_ed->redo()) return;
     if (m_page >= m_nb->pages.size()) m_page = m_nb->pages.size() - 1;
     clearSelection();
     save();
@@ -494,7 +577,7 @@ void NotesBackend::clearSelection() {
     emit selectionChanged();
 }
 void NotesBackend::deleteSelection() {
-    if (!m_ed || m_sel.empty()) return;
+    if (!m_ed || m_sel.empty() || !canEdit()) return;
     m_ed->delete_selection(m_sel);
     m_sel = {};
     emit selectionChanged();
@@ -504,6 +587,7 @@ void NotesBackend::copySelection() {
     if (!m_ed || m_sel.empty()) return;
     m_clip = m_ed->copy_selection(m_sel);
     m_clipPageId = m_nb->pages[m_page].id;
+    m_clipFrom = m_folder;
     setStatus(QStringLiteral("%1 strokes copied").arg(m_clip.size()));
     emit selectionChanged();
 }
@@ -514,7 +598,19 @@ void NotesBackend::cutSelection() {
     setStatus(QStringLiteral("%1 strokes cut: go to a page and tap Paste").arg(m_clip.size()));
 }
 void NotesBackend::paste() {
-    if (!m_ed || m_clip.empty()) return;
+    if (!m_ed || m_clip.empty() || !canEdit()) return;
+    if (m_clipFrom != m_folder) {  // from another notebook: that one's marks mean nothing here
+        for (StrokePtr &s : m_clip) {
+            auto c = std::make_shared<Stroke>(*s);
+            if (m_vn) VaultNotebook::adapt(*c);
+            else {
+                c->src = 0;
+                c->cut = c->wide_pressure = false;
+            }
+            s = c;
+        }
+        m_clipFrom = m_folder;
+    }
     // same page: offset so the copy is visible; another page: same position
     const bool samePage = m_nb->pages[m_page].id == m_clipPageId;
     const float off = samePage ? 40.0f : 0.0f;
@@ -525,7 +621,7 @@ void NotesBackend::paste() {
 // Moves/scales the selection; links whose area lies inside the selection go
 // along (one undo step).
 void NotesBackend::transformSelection(const Affine &m) {
-    if (!m_ed || m_sel.empty()) return;
+    if (!m_ed || m_sel.empty() || !canEdit()) return;
     RectF b = m_ed->selection_bounds(m_sel);
     std::vector<Link> links = m_nb->pages[m_page].links;
     bool moved = false;
@@ -566,7 +662,7 @@ void NotesBackend::goToPage(int i) {
 }
 
 void NotesBackend::movePage(int from, int to) {
-    if (!m_ed || from < 0 || to < 0 || from >= pageCount() || to >= pageCount() || from == to) return;
+    if (!m_ed || from < 0 || to < 0 || from >= pageCount() || to >= pageCount() || from == to || !canEditPages()) return;
     const std::string current = m_nb->pages[m_page].id;
     m_ed->move_page((size_t)from, (size_t)to);
     for (size_t i = 0; i < m_nb->pages.size(); i++)
@@ -578,7 +674,7 @@ void NotesBackend::movePage(int from, int to) {
 }
 
 void NotesBackend::duplicatePageAt(int i) {
-    if (!m_ed || i < 0 || i >= pageCount()) return;
+    if (!m_ed || i < 0 || i >= pageCount() || !canEditPages()) return;
     const std::string current = m_nb->pages[m_page].id;
     m_ed->duplicate_page((size_t)i);
     for (size_t k = 0; k < m_nb->pages.size(); k++)
@@ -589,7 +685,7 @@ void NotesBackend::duplicatePageAt(int i) {
 }
 
 void NotesBackend::deletePageAt(int i) {
-    if (!m_ed || i < 0 || i >= pageCount()) return;
+    if (!m_ed || i < 0 || i >= pageCount() || !canEditPages()) return;
     if (pageCount() == 1) {
         setStatus(QStringLiteral("A notebook keeps at least one page"));
         return;
@@ -605,15 +701,6 @@ void NotesBackend::deletePageAt(int i) {
     emit historyChanged();
 }
 
-void NotesBackend::insertPageAfter(int i) {
-    if (!m_ed || i < 0 || i >= pageCount()) return;
-    m_page = m_ed->add_page((size_t)i, m_nb->pages[(size_t)i].tmpl);
-    clearSelection();
-    save();
-    emit pageChanged();
-    emit historyChanged();
-}
-
 // ---- rendering with PDF backgrounds
 
 QString NotesBackend::backgroundFile(const Page &p, const QString &folder) const {
@@ -622,6 +709,10 @@ QString NotesBackend::backgroundFile(const Page &p, const QString &folder) const
 }
 
 void NotesBackend::applyBackground(const Page &p, float scale, QRect clip, uchar *ink, int stride, const QString &folder) {
+    if (m_vn && (folder.isEmpty() || folder == m_folder)) {
+        m_vn->paint(p, scale, clip, ink, stride);
+        return;
+    }
     const QString file = backgroundFile(p, folder);
     if (file.isEmpty()) return;
     QSize scaled((int)std::lround(p.width * scale), (int)std::lround(p.height * scale));
@@ -756,6 +847,7 @@ QVariantList NotesBackend::links() const {
 }
 
 void NotesBackend::addLink(const QString &kind, const QString &target, const QString &label) {
+    if (m_vn) return;  // FineNotes has no place for them
     if (!m_ed || m_sel.empty()) {
         setStatus(QStringLiteral("Select strokes with the lasso first"));
         return;
@@ -787,4 +879,164 @@ void NotesBackend::openLink(int index) {
     qInfo() << "open link" << QString::fromStdString(l.kind) << QString::fromStdString(l.target);
     save();
     inkbridge::start_app(QString::fromLatin1(kPlannerApp), args, QStringLiteral("Planner"));
+}
+
+// ---- the Obsidian vault
+
+FnEngine *NotesBackend::fineNotes() {
+    if (!m_fn) m_fn = std::make_unique<FnEngine>();
+    return m_fn.get();
+}
+
+void NotesBackend::openVault() {
+    if (QFileInfo(m_vault.root()).isDir()) openFolder(m_vault.root());
+}
+
+void NotesBackend::refreshVault() {
+    QVariantList folders, files;
+    for (const QFileInfo &fi : QDir(currentDir()).entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name | QDir::IgnoreCase)) {
+        const QString n = fi.fileName();
+        if (n.startsWith('.')) continue;
+        QVariantMap m;
+        m[QStringLiteral("folder")] = fi.filePath();
+        if (fi.isDir()) {
+            // where FineNotes keeps the pages of its notebooks
+            if (n == QLatin1String("Pages") || n.startsWith(QLatin1String("pages-"))) continue;
+            int count = 0;
+            for (const QFileInfo &c : QDir(fi.filePath()).entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot))
+                count += c.isDir() ? c.fileName() != QLatin1String("Pages") : c.suffix().compare(QLatin1String("md"), Qt::CaseInsensitive) == 0;
+            m[QStringLiteral("kind")] = QStringLiteral("folder");
+            m[QStringLiteral("title")] = n;
+            m[QStringLiteral("count")] = count;
+            folders.push_back(m);
+        } else if (fi.suffix().compare(QLatin1String("md"), Qt::CaseInsensitive) == 0) {
+            const bool notebook = Vault::isNotebook(fi.filePath());
+            m[QStringLiteral("kind")] = notebook ? QStringLiteral("notebook") : QStringLiteral("note");
+            m[QStringLiteral("title")] = Vault::titleOf(fi.filePath());
+            m[QStringLiteral("about")] = notebook ? QStringLiteral("FineNotes notebook")
+                                                  : QStringLiteral("Note (view only)  ·  ") + fi.lastModified().toString(QStringLiteral("yyyy-MM-dd HH:mm"));
+            files.push_back(m);
+        }
+    }
+    m_list = folders + files;
+    emit notebooksChanged();
+}
+
+void NotesBackend::openVaultNotebook(const QString &file) {
+    const QString settingsDir = QFileInfo(settingsFile()).path();
+    m_vault.forget();
+    auto vn = std::make_unique<VaultNotebook>(fineNotes(), &m_vault, &m_pdf, VaultNotebook::deviceId(fineNotes(), settingsDir), file);
+    auto nb = std::make_unique<Notebook>();
+    QString err;
+    QElapsedTimer t;
+    t.start();
+    if (!vn->open(*nb, &err)) {
+        setStatus(QStringLiteral("Cannot open %1: %2").arg(Vault::titleOf(file), err));
+        return;
+    }
+    qInfo() << "vault notebook opened in" << t.elapsed() << "ms," << nb->pages.size() << "pages, read-only:" << vn->why() << "pending" << vn->pending();
+    connect(vn.get(), &VaultNotebook::saved, this, [this](bool ok) {
+        m_saving = std::max(0, m_saving - 1);
+        if (ok) return;
+        m_resave = true;
+        setStatus(QStringLiteral("Save failed: is the storage full or in use by a computer?"));
+    });
+    m_folder = file;
+    m_nb = std::move(nb);
+    m_vn = std::move(vn);
+    m_ed = std::make_unique<Editor>(*m_nb);
+    m_page = 0;
+    m_sel = {};
+    if (m_clipFrom == m_folder) m_clipFrom = QStringLiteral("-");  // handles of an earlier opening
+    setStatus(m_vn->pending() ? QStringLiteral("%1 pages have not arrived yet").arg(m_vn->pending()) : QString());
+    m_poll.start();
+    emit documentChanged();
+    emit pageChanged();
+    emit historyChanged();
+    emit selectionChanged();
+}
+
+void NotesBackend::saveVault() {
+    if (!m_vn->why().isEmpty()) return;
+    if (m_ed->dirty_pages().empty() && !m_ed->manifest_dirty() && !m_resave) return;
+    std::set<std::string> changed = m_ed->dirty_pages();
+    if (m_resave)
+        for (const Page &p : m_nb->pages) changed.insert(p.id);
+    m_resave = false;
+    m_ed->mark_saved();
+    m_saving++;
+    m_vn->save(*m_nb, changed);
+    m_thumbRev++;
+    emit thumbsChanged();
+}
+
+// Another device's pages arrived: show them, unless ink is on its way.
+void NotesBackend::reloadVault() {
+    if (!m_vn || penBusy || m_saving || !m_sel.empty()) return;
+    if (m_resave || !m_ed->dirty_pages().empty() || m_ed->manifest_dirty()) {
+        save();
+        return;
+    }
+    if (!m_vn->changedOnDisk()) return;
+    const std::string at = m_vn->pageId(m_nb->pages[m_page].id);
+    auto nb = std::make_unique<Notebook>();
+    QString err;
+    QElapsedTimer t;
+    t.start();
+    m_vault.forget();
+    if (!m_vn->reload(*nb, &err)) {
+        qWarning() << "reload:" << err;
+        return;
+    }
+    m_ed.reset();
+    m_nb = std::move(nb);
+    m_ed = std::make_unique<Editor>(*m_nb);
+    m_page = std::min(m_page, m_nb->pages.size() - 1);
+    for (size_t i = 0; i < m_nb->pages.size(); i++)
+        if (m_nb->pages[i].id == at) m_page = i;
+    if (m_clipFrom == m_folder) m_clipFrom = QStringLiteral("-");
+    setStatus(m_vn->pending() ? QStringLiteral("%1 pages have not arrived yet").arg(m_vn->pending()) : QStringLiteral("Updated from another device"));
+    qInfo() << "vault notebook reloaded in" << t.elapsed() << "ms";
+    m_thumbRev++;
+    emit thumbsChanged();
+    emit pageChanged();
+    emit historyChanged();
+}
+
+QString NotesBackend::readOnlyReason() const {
+    if (!m_vn || canEdit()) return {};
+    return m_vn->why().isEmpty() ? QStringLiteral("This page can only be viewed here") : m_vn->why();
+}
+
+QVariantList NotesBackend::vaultTemplates() {
+    if (!m_vn) return {};
+    static QVariantList list;
+    if (list.isEmpty()) list = fineNotes()->call("templates", {})[QStringLiteral("sections")].toArray().toVariantList();
+    return list;
+}
+
+void NotesBackend::openDocument(const QString &path) {
+    if (!path.startsWith(m_vault.root() + '/') || path == docPath()) return;
+    m_docs.push_back(path);
+    emit docChanged();
+}
+
+void NotesBackend::closeDocument() {
+    if (m_docs.isEmpty()) return;
+    m_docs.pop_back();
+    emit docChanged();
+}
+
+void NotesBackend::followLink(const QString &target) {
+    const QString file = m_vault.resolve(target.section('#', 0, 0).section('|', 0, 0), docPath(),
+                                         {QString(), QStringLiteral(".md"), QStringLiteral(".notebook.md"), QStringLiteral(".page.md")});
+    if (file.isEmpty()) {
+        setStatus(QStringLiteral("\"%1\" is not in the vault").arg(target));
+    } else if (Vault::isNotebook(file)) {
+        openNotebook(file);
+    } else if (file.endsWith(QLatin1String(".md"), Qt::CaseInsensitive)) {
+        openDocument(file);
+    } else {
+        setStatus(QStringLiteral("%1 cannot be shown here").arg(QFileInfo(file).fileName()));
+    }
 }
