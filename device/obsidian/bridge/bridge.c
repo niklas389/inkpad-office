@@ -63,8 +63,9 @@ static struct {
     int log_touch;          /* log every touch down and up with its slot and device */
     int touch_history;      /* read all pen records since the last look, not only the newest */
     int scale_pct;          /* direct mode: size of Obsidian's interface, 175 = 1.75 */
+    int stuck_ms;           /* a contact without any event this long is released */
 } cfg = {
-    "/tmp/obs/run", "dynamic", "partial", 120, 450, 30, 700, 2, 100, 300, 20, 1, 0, 0, 1, 175,
+    "/tmp/obs/run", "dynamic", "partial", 120, 450, 30, 700, 2, 100, 300, 20, 1, 0, 1, 0, 175, 5000,
 };
 
 static FILE *g_log;
@@ -106,7 +107,7 @@ static void cfg_load(void)
 #define I(name) if (!strcmp(k, #name)) cfg.name = atoi(v)
         S(run_dir); S(fast_update); S(settle_update);  /* over-long values are cut */
         I(fast_interval_ms); I(settle_ms); I(big_area_pct); I(ink_hold_ms);
-        I(ink_min_width); I(ink_width_pct); I(palm_ms); I(poll_ms); I(live_ink); I(log_points); I(log_touch); I(touch_history); I(scale_pct);
+        I(ink_min_width); I(ink_width_pct); I(palm_ms); I(poll_ms); I(live_ink); I(log_points); I(log_touch); I(touch_history); I(scale_pct); I(stuck_ms);
 #undef S
 #undef I
     }
@@ -682,6 +683,7 @@ typedef struct {
     int down, pen, ignored;
     int x, y;
     int ts;
+    double seen; /* when InkView last reported this contact */
 } slot_t;
 static slot_t g_slot[SLOTS];
 static int g_pen_down;
@@ -737,6 +739,8 @@ static void slot_sample(int s, const int *w, double now)
     slot_t *t = &g_slot[s];
     int active = w[0] != 0, x = w[1], y = w[2], pressure = w[3], dev = w[6], flags = w[7];
     t->ts = w[8];
+    if (active)
+        t->seen = now;
     if (active && !t->down) {
         t->down = 1;
         t->pen = dev == 2;
@@ -791,16 +795,20 @@ static void slot_release(int s, double now)
     slot_sample(s, w, now);
 }
 
+/*
+ * Called only from InkView's touch events. Between events a slot's container
+ * can be empty although the pen is still down (device, test 5: every look from
+ * the timer ended the stroke, and the next event began a new one, which gave
+ * dots). So an empty container ends nothing; a contact ends when its record
+ * says so or when InkView reports the pointer as lifted.
+ */
 static void scan_touch(double now)
 {
     for (int s = 0; s < SLOTS; s++) {
         slot_t *t = &g_slot[s];
         unsigned int len = GetTouchContainerLength(s);
-        if (len == 0) {
-            if (t->down)
-                slot_release(s, now);
+        if (len == 0)
             continue;
-        }
         /* Records since the last look, oldest first, so a fast pen stroke keeps
          * all its points. Only records with a newer time are taken; if the
          * history is not usable the last record below still is. */
@@ -843,14 +851,18 @@ static void pointer(int type, int x, int y)
     }
     scan_touch(now);
     if (type == EVT_POINTERUP) {
-        /* safety: InkView says a pointer lifted here; no slot may stay down there */
+        /* InkView says the pointer lifted: a slot stays down only if its record
+         * clearly shows another contact that is still active somewhere else */
         for (int s = 0; s < SLOTS; s++) {
             slot_t *t = &g_slot[s];
-            int dx = t->x - x, dy = t->y - y;
-            if (t->down && dx * dx + dy * dy < 80 * 80) {
-                const int *w = GetTouchContainerLength(s) ? (const int *)GetLastTouchSection(s) : NULL;
-                if (!w || !w[0] || (w[1] == t->x && w[2] == t->y))
-                    slot_release(s, now);
+            if (!t->down)
+                continue;
+            int dx = t->x - x, dy = t->y - y, near = dx * dx + dy * dy < 80 * 80;
+            const int *w = GetTouchContainerLength(s) ? (const int *)GetLastTouchSection(s) : NULL;
+            if (near || !w || !w[0]) {
+                if (cfg.log_touch)
+                    logf_("pointer up at %d,%d ends slot %d", x, y, s);
+                slot_release(s, now);
             }
         }
     }
@@ -1003,8 +1015,13 @@ static void tick(void)
 #ifdef WAYLAND
     wl_tick(now);
 #endif
-    if (g_front && !g_bar_press)
-        scan_touch(now);
+    /* a contact with no event for a long time is gone (a missed lift) */
+    for (int s = 0; s < SLOTS; s++)
+        if (g_slot[s].down && now - g_slot[s].seen > cfg.stuck_ms) {
+            if (cfg.log_touch)
+                logf_("slot %d: no event for %d ms, released", s, cfg.stuck_ms);
+            slot_release(s, now);
+        }
 #ifdef WAYLAND
     if (!g_shown && g_front && fb_open()) {
 #else
@@ -1082,7 +1099,7 @@ int main(void)
         cfg.poll_ms = 10; /* the display server runs from the tick */
     logf_("direct mode: this app is the display server (Wayland)");
 #endif
-    logf_("---- obsidian bridge 6 start: run_dir %s, fast %s, settle %s, live ink %d ----", cfg.run_dir,
+    logf_("---- obsidian bridge 7 start: run_dir %s, fast %s, settle %s, live ink %d ----", cfg.run_dir,
           cfg.fast_update, cfg.settle_update, cfg.live_ink);
     InkViewMain(handler);
     logf_("---- end ----");

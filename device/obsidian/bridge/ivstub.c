@@ -81,7 +81,15 @@ static void run_for(double d)
 /* touch slots as InkView keeps them: a short history of records per slot */
 #define HIST 16
 static int slots[5][HIST][12], slot_n[5];
-unsigned int GetTouchContainerLength(unsigned int i) { return i < 5 ? slot_n[i] : 0; }
+/* IV_EMPTY_BETWEEN=1: slots read as empty outside touch events, the behaviour
+ * suspected on the device (strokes became dots when the timer looked at them) */
+static int in_event;
+unsigned int GetTouchContainerLength(unsigned int i)
+{
+    if (!in_event && getenv("IV_EMPTY_BETWEEN"))
+        return 0;
+    return i < 5 ? slot_n[i] : 0;
+}
 void *GetLastTouchSection(unsigned int i) { return slot_n[i] ? slots[i][slot_n[i] - 1] : NULL; }
 void *GetTouchSection(unsigned int i, unsigned int n) { return n < (unsigned)slot_n[i] ? slots[i][n] : NULL; }
 static void ptr_slot(int s, const char *dev, char ph, int x, int y, int pr, int event)
@@ -93,8 +101,12 @@ static void ptr_slot(int s, const char *dev, char ph, int x, int y, int pr, int 
     t[0] = ph != 'u'; t[1] = x; t[2] = y; t[3] = pr;
     t[4] = 2000; t[5] = 1800; /* raw values as on the device */
     t[6] = !strcmp(dev, "pen") ? 2 : 1; t[7] = 65537; t[8] = (int)(ms() - t0);
+    in_event = 1;
     if (event)
         hnd(ph == 'd' ? EVT_POINTERDOWN : ph == 'u' ? EVT_POINTERUP : EVT_POINTERMOVE, x, y);
+    else
+        hnd(EVT_MTSYNC, 0, 0); /* other slots only announce themselves like this */
+    in_event = 0;
 }
 static void ptr(const char *dev, char ph, int x, int y, int pr) { ptr_slot(0, dev, ph, x, y, pr, 1); }
 void InkViewMain(iv_handler h)
