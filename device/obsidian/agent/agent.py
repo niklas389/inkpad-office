@@ -15,6 +15,7 @@ Obsidian's own files are not modified. Line protocol on the unix socket:
                     S text               status for the bridge's bar
   bridge -> agent   P d|m|u x y pressure tiltx tilty buttons   pen
                     T d|m|u id x y       finger
+                    C                    close the window in front
                     I text               insert text (\\n and \\\\ escaped)
                     K name               key: Enter, Backspace, Escape, Tab ...
                     Q                    quit
@@ -105,18 +106,31 @@ class CDP:
         for sid, p in self.pages.items():
             if title and p["title"] == title:
                 best = sid
+        if best is None and title and self.sock:
+            # titles change after a window opens: ask again, the next pick finds it
+            def got(msg):
+                for ti in msg.get("result", {}).get("targetInfos", []):
+                    for pg in self.pages.values():
+                        if pg["id"] == ti.get("targetId"):
+                            pg["title"], pg["url"] = ti.get("title", ""), ti.get("url", "")
+            self.send("Target.getTargets", {}, got, session="")
         self.session = best or self.main_session() or next(iter(self.pages), None)
 
     def on_target(self, msg):
         m, p = msg.get("method"), msg.get("params", {})
         if m == "Target.attachedToTarget":
             ti = p["targetInfo"]
+            # a window opened by an attached page starts paused: let it run
+            self.send("Runtime.runIfWaitingForDebugger", session=p["sessionId"])
             if ti.get("type") == "page":
                 sid = p["sessionId"]
                 self.pages[sid] = {"title": ti.get("title", ""), "url": ti.get("url", ""),
                                    "id": ti["targetId"]}
                 self.send("Runtime.enable", session=sid)
                 self.send("Runtime.addBinding", {"name": "__inkpadEvt"}, session=sid)
+                if HIDE_BUTTONS:
+                    self.send("Page.addScriptToEvaluateOnNewDocument", {"source": STYLE_JS}, session=sid)
+                    self.send("Runtime.evaluate", {"expression": STYLE_JS}, session=sid)
                 log("window attached:", ti.get("title"), ti.get("url"))
                 if self.session is None:
                     self.session = sid
@@ -231,6 +245,7 @@ class Damage:
             raise RuntimeError("X server has no DAMAGE extension")
         self.d.damage_query_version()
         self.top_title = None
+        self.n_windows = 0
         self.dmg = scr.root.damage_create(damage.DamageReportRawRectangles)
         self.ev = self.d.extension_event.DamageNotify
         self.d.sync()
@@ -243,6 +258,7 @@ class Damage:
         from Xlib import X
         n = 0
         self.top_title = None
+        self.n_windows = 0
         try:
             for w in self.d.screen().root.query_tree().children:
                 a = w.get_attributes()
@@ -253,6 +269,7 @@ class Damage:
                     name = w.get_full_text_property(self.d.intern_atom("_NET_WM_NAME")) or w.get_wm_name()
                 except Exception:
                     name = None
+                self.n_windows += 1
                 if name:
                     self.top_title = name  # children are listed bottom to top
                 if (g.x, g.y, g.width, g.height) != (0, 0, self.w, self.h):
@@ -262,6 +279,50 @@ class Damage:
         except Exception as e:
             log("fit_windows:", e)
         return n
+
+    # --- input for windows that are not Obsidian pages (native file dialogs) ---
+    def x_pointer(self, phase, x, y):
+        from Xlib import X
+        from Xlib.ext import xtest
+        xtest.fake_input(self.d, X.MotionNotify, x=int(x), y=int(y))
+        if phase == "d":
+            xtest.fake_input(self.d, X.ButtonPress, 1)
+        elif phase == "u":
+            xtest.fake_input(self.d, X.ButtonRelease, 1)
+        self.d.sync()
+
+    def x_key(self, keysym, shift=False):
+        from Xlib import X, XK
+        from Xlib.ext import xtest
+        kc = self.d.keysym_to_keycode(keysym)
+        if not kc:
+            return
+        sh = self.d.keysym_to_keycode(XK.XK_Shift_L)
+        if shift:
+            xtest.fake_input(self.d, X.KeyPress, sh)
+        xtest.fake_input(self.d, X.KeyPress, kc)
+        xtest.fake_input(self.d, X.KeyRelease, kc)
+        if shift:
+            xtest.fake_input(self.d, X.KeyRelease, sh)
+        self.d.sync()
+
+    def x_text(self, text):
+        from Xlib import XK
+        for ch in text:
+            ks = XK.XK_Return if ch == "\n" else XK.string_to_keysym(ch) or ord(ch)
+            if ch == " ":
+                ks = XK.XK_space
+            kc = self.d.keysym_to_keycode(ks)
+            if not kc:
+                names = {"/": "slash", ".": "period", "-": "minus", "_": "underscore", ",": "comma",
+                         ":": "colon", "~": "asciitilde", "(": "parenleft", ")": "parenright",
+                         "+": "plus", "=": "equal", "@": "at", "#": "numbersign", "&": "ampersand",
+                         "'": "apostrophe", "!": "exclam", "?": "question", ";": "semicolon"}
+                ks = XK.string_to_keysym(names.get(ch, ""))
+                kc = self.d.keysym_to_keycode(ks) if ks else 0
+            if not kc:
+                continue
+            self.x_key(ks, shift=self.d.keycode_to_keysym(kc, 0) != ks)
 
     def read(self):
         """Return the changed rectangles reported since the last call."""
@@ -326,6 +387,15 @@ if(api&&api.activeNotebook){
 const z=R(%s);return JSON.stringify({src:'dom',z:z,x:z.length?hit(z,R(%s)):[],pen:null})})()""" % (
     json.dumps(ZONE_SEL), json.dumps(EXCL_SEL))
 
+# Obsidian's own minimise/maximise/close buttons make no sense on the InkPad
+# (the bridge's bar has Close, and the home gesture leaves the app). They are
+# hidden by a style added to the running page; no file of Obsidian changes.
+STYLE_JS = """(()=>{const f=()=>{if(!document.head||document.getElementById('inkpad-style'))return;
+const s=document.createElement('style');s.id='inkpad-style';
+s.textContent='.titlebar-button-container.mod-right{display:none!important}body{--frame-right-space:0px!important}';
+document.head.appendChild(s)};f();document.addEventListener('DOMContentLoaded',f)})()"""
+HIDE_BUTTONS = os.environ.get("OBS_HIDE_WINDOW_BUTTONS", "1") != "0"
+
 KEYS = {"Enter": (13, "\r"), "Backspace": (8, ""), "Escape": (27, ""), "Tab": (9, "\t"),
         "ArrowLeft": (37, ""), "ArrowUp": (38, ""), "ArrowRight": (39, ""), "ArrowDown": (40, ""),
         "Delete": (46, "")}
@@ -353,6 +423,8 @@ def main():
     pen_down = False
     stats = {"pen": 0, "dmg": 0}
     last_pen_up = [0.0]
+    x_route = False    # the top window is not an Obsidian page
+    gesture_x = False  # the current press goes to X
     log("agent up, screen %dx%d scale %.2f" % (dmg.w, dmg.h, SCALE))
 
     def to_bridge(line):
@@ -396,10 +468,30 @@ def main():
             to_bridge("W %.2f %d %s" % (pen.get("width", 2) * SCALE, gray, pen.get("tool", "pen")))
         log("zones:", v.get("src"), len(v["z"]), "exclusions:", len(v["x"]), "pen:", pen)
 
+    XKEYS = {"Enter": 0xFF0D, "Backspace": 0xFF08, "Escape": 0xFF1B, "Tab": 0xFF09,
+             "ArrowLeft": 0xFF51, "ArrowUp": 0xFF52, "ArrowRight": 0xFF53, "ArrowDown": 0xFF54,
+             "Delete": 0xFFFF}
+
     def handle(line):
-        nonlocal pen_down, zone_due
+        nonlocal pen_down, zone_due, gesture_x
         p = line.split(" ")
         c = p[0]
+        if c in ("P", "T") and len(p) >= 5:
+            # a native window (file dialog) is in front: it only takes X input
+            if p[1] == "d":
+                gesture_x = x_route
+            if gesture_x:
+                xy = (p[2], p[3]) if c == "P" else (p[3], p[4])
+                dmg.x_pointer(p[1], float(xy[0]), float(xy[1]))
+                if p[1] == "u":
+                    gesture_x = False
+                return
+        elif c == "I" and x_route:
+            dmg.x_text(line[2:].replace("\\n", "\n").replace("\\\\", "\\"))
+            return
+        elif c == "K" and x_route and len(p) >= 2 and p[1] in XKEYS:
+            dmg.x_key(XKEYS[p[1]])
+            return
         if c == "P" and len(p) >= 8:
             ph = p[1]
             x, y = float(p[2]) / SCALE, float(p[3]) / SCALE
@@ -441,6 +533,14 @@ def main():
                 down["text"] = text
             cdp.send("Input.dispatchKeyEvent", down)
             cdp.send("Input.dispatchKeyEvent", dict(base, type="keyUp"))
+        elif c == "C":
+            # close what is in front: a native dialog, or a second Obsidian window
+            if x_route:
+                dmg.x_key(XKEYS["Escape"])
+            elif cdp.session and cdp.session != cdp.main_session():
+                cdp.browser("Target.closeTarget", {"targetId": cdp.pages[cdp.session]["id"]})
+            else:
+                handle("K Escape")
         elif c == "Q":
             log("quit requested")
             sys.exit(0)
@@ -466,6 +566,7 @@ def main():
 
     cdp.on_event = on_page_event
     last_fit = 0.0
+    last_style = 0.0
     pending = []
     flush_at = None
     while True:
@@ -526,8 +627,21 @@ def main():
             last_fit = now
             if dmg.fit_windows():
                 log("window resized to the screen")
+            if HIDE_BUTTONS and cdp.sock and now - last_style > 2.0:
+                last_style = now
+                for sid in list(cdp.pages):
+                    cdp.send("Runtime.evaluate", {"expression": STYLE_JS}, session=sid)
             if cdp.sock:
                 before = cdp.session
+                was = x_route
+                x_route = (dmg.n_windows > len(cdp.pages) and
+                           all(pg["title"] != dmg.top_title for pg in cdp.pages.values()))
+                if x_route != was:
+                    log("native window in front:" if x_route else "native window closed:", dmg.top_title)
+                    to_bridge("Z 0")
+                    to_bridge("X 0")
+                    zones_sent = None
+                    zone_due = now + 0.3
                 cdp.pick(dmg.top_title)
                 if cdp.session != before:
                     log("input goes to:", cdp.pages.get(cdp.session, {}).get("title"))
@@ -542,7 +656,9 @@ def main():
                 (zone_due and now >= zone_due and now - last_zone > 0.25) or now - last_zone > 2.0):
             last_zone = now
             zone_due = 0.0
-            if cdp.session == cdp.main_session():
+            if x_route:
+                pass
+            elif cdp.session == cdp.main_session():
                 cdp.send("Runtime.evaluate", {"expression": ZONE_JS, "returnByValue": True}, on_zones)
             elif zones_sent != "none":
                 zones_sent = "none"

@@ -468,7 +468,7 @@ static void agent_read(void)
 /* ---------- bar ---------- */
 
 static ifont *g_font;
-static const char *const g_btn[] = {"Keyboard", "Enter", "Bksp", "Esc", "Refresh", "Exit"};
+static const char *const g_btn[] = {"Keyboard", "Enter", "Bksp", "Esc", "Refresh", "Close"};
 #define N_BTN 6
 #define BTN_W 150
 
@@ -540,7 +540,7 @@ static void on_bar_tap(int x)
     case 2: agent_send("K Backspace"); break;
     case 3: agent_send("K Escape"); break;
     case 4: show_all("full"); break;
-    case 5: CloseApp(); break;
+    case 5: agent_send("C"); break; /* closes a dialog or a second window; the home gesture leaves the app */
     }
 }
 
@@ -812,7 +812,7 @@ int main(void)
     mkdir(LOG_DIR, 0755);
     g_log = fopen(getenv("OBS_BRIDGE_LOG") ? getenv("OBS_BRIDGE_LOG") : LOG_DIR "/obsidian-bridge.log", "a");
     cfg_load();
-    logf_("---- obsidian bridge 1 start: run_dir %s, fast %s, settle %s, live ink %d ----", cfg.run_dir,
+    logf_("---- obsidian bridge 2 start: run_dir %s, fast %s, settle %s, live ink %d ----", cfg.run_dir,
           cfg.fast_update, cfg.settle_update, cfg.live_ink);
     InkViewMain(handler);
     logf_("---- end ----");

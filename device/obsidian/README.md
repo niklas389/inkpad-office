@@ -41,7 +41,7 @@ whether handwriting (FineNotes) can feel immediate.
 3. Open **Obsidian** from the Apps list.
 4. Before connecting USB storage or when done: `sh .../env.sh stop`.
 
-`env.sh status` lists processes with their memory and copies the logs to
+`env.conf` holds start settings (UI scale, dialog scale). `env.sh status` lists processes with their memory and copies the logs to
 `applications/obsidian/logs/`. The bridge logs to
 `inkpad-office/obsidian-bridge.log`. Settings: `bridge.ini.example`.
 
