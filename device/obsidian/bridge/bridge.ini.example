@@ -22,7 +22,5 @@ log_points=1
 # palm_ms=300
 # log_touch=1 writes every touch down and up with slot and device (pen/finger)
 log_touch=1
-# touch_history=0: use only the newest pen record per look (if strokes show stray points)
-touch_history=0
 # direct version only: size of Obsidian's interface in percent (175 = 1.75)
 # scale_pct=175

@@ -78,35 +78,61 @@ static void run_for(double d)
         usleep(1000);
     }
 }
-/* touch slots as InkView keeps them: a short history of records per slot */
-#define HIST 16
-static int slots[5][HIST][12], slot_n[5];
-/* IV_EMPTY_BETWEEN=1: slots read as empty outside touch events, the behaviour
- * suspected on the device (strokes became dots when the timer looked at them) */
-static int in_event;
-unsigned int GetTouchContainerLength(unsigned int i)
+/* Touch data as InkView 6.11 keeps it: the last five reports of the panel,
+ * 0 the newest; each report holds one record per contact. Old reports stay
+ * readable after the contact lifted. */
+#define NF 5
+static int frames[NF][5][12], frame_n[NF];
+static struct { int on, x, y, pr, dev; } con[5];
+unsigned int GetTouchContainerLength(unsigned int i) { return i < NF ? frame_n[i] : 0; }
+void *GetLastTouchSection(unsigned int i) { return i < NF && frame_n[i] ? frames[i][frame_n[i] - 1] : NULL; }
+void *GetTouchSection(unsigned int i, unsigned int n) { return i < NF && n < (unsigned)frame_n[i] ? frames[i][n] : NULL; }
+static void push_frame(void)
 {
-    if (!in_event && getenv("IV_EMPTY_BETWEEN"))
-        return 0;
-    return i < 5 ? slot_n[i] : 0;
+    int n = 0, f[5][12];
+    memset(f, 0, sizeof f);
+    for (int s = 0; s < 5; s++)
+        if (con[s].on) {
+            int *t = f[n++];
+            t[0] = 1; t[1] = con[s].x; t[2] = con[s].y; t[3] = con[s].pr;
+            t[4] = 2000; t[5] = 1800; /* raw values as on the device */
+            t[6] = con[s].dev; t[7] = con[s].dev == 2 ? 65537 : 0; t[8] = (int)(ms() - t0) + 5000;
+        }
+    if (!n)
+        return; /* nothing touches: the old reports stay */
+    memmove(frames[1], frames[0], sizeof frames[0] * (NF - 1));
+    memmove(frame_n + 1, frame_n, sizeof frame_n[0] * (NF - 1));
+    memcpy(frames[0], f, sizeof f);
+    frame_n[0] = n;
 }
-void *GetLastTouchSection(unsigned int i) { return slot_n[i] ? slots[i][slot_n[i] - 1] : NULL; }
-void *GetTouchSection(unsigned int i, unsigned int n) { return n < (unsigned)slot_n[i] ? slots[i][n] : NULL; }
 static void ptr_slot(int s, const char *dev, char ph, int x, int y, int pr, int event)
 {
-    if (ph == 'd') slot_n[s] = 0;
-    if (slot_n[s] == HIST) { memmove(slots[s][0], slots[s][1], sizeof slots[s][0] * (HIST - 1)); slot_n[s]--; }
-    int *t = slots[s][slot_n[s]++];
-    memset(t, 0, sizeof slots[s][0]);
-    t[0] = ph != 'u'; t[1] = x; t[2] = y; t[3] = pr;
-    t[4] = 2000; t[5] = 1800; /* raw values as on the device */
-    t[6] = !strcmp(dev, "pen") ? 2 : 1; t[7] = 65537; t[8] = (int)(ms() - t0);
-    in_event = 1;
-    if (event)
+    int others = 0;
+    (void)event;
+    for (int i = 0; i < 5; i++)
+        others += i != s && con[i].on;
+    con[s].on = ph != 'u';
+    con[s].x = x; con[s].y = y; con[s].pr = pr;
+    con[s].dev = !strcmp(dev, "pen") ? 2 : 1;
+    /* IV_SUB=n: the panel reports n times per event, as the device does for the pen */
+    int sub = getenv("IV_SUB") ? atoi(getenv("IV_SUB")) : 1;
+    static int lx[5], ly[5];
+    if (ph == 'm' && sub > 1) {
+        for (int j = 1; j < sub; j++) {
+            con[s].x = lx[s] + (x - lx[s]) * j / sub;
+            con[s].y = ly[s] + (y - ly[s]) * j / sub;
+            push_frame();
+            usleep(1000);
+        }
+        con[s].x = x; con[s].y = y;
+    }
+    lx[s] = x; ly[s] = y;
+    push_frame();
+    /* the first contact drives the pointer events; more contacts only sync */
+    if (!others)
         hnd(ph == 'd' ? EVT_POINTERDOWN : ph == 'u' ? EVT_POINTERUP : EVT_POINTERMOVE, x, y);
     else
-        hnd(EVT_MTSYNC, 0, 0); /* other slots only announce themselves like this */
-    in_event = 0;
+        hnd(ph == 'u' && !others ? EVT_POINTERUP : EVT_POINTERMOVE, x, y);
 }
 static void ptr(const char *dev, char ph, int x, int y, int pr) { ptr_slot(0, dev, ph, x, y, pr, 1); }
 void InkViewMain(iv_handler h)

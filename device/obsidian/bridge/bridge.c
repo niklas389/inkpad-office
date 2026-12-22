@@ -671,22 +671,32 @@ static int in_ink_zone(int vx, int vy)
 }
 
 /*
- * Touch input. InkView keeps a record per touch slot (see app/notes): raw
- * 32-bit words [0] active [1] x [2] y [3] pressure [6] device (2 = pen,
- * 1 = finger) [7] flags (0x20000 = pen side button) [8] time in ms.
- * EVT_POINTER* only describes one pointer and does not say which device it
- * is, so every slot is read here on each event and on each tick. That gives
- * the pen even when the palm landed first, and two fingers for pinch zoom.
+ * Touch input, as InkView 6.11 really keeps it (device log, 2026-12-22):
+ * GetTouchContainerLength(i) / GetLastTouchSection(i) with i = 0..4 are the
+ * last five reports of the touch panel, 0 the newest. They are NOT five
+ * fingers. A record is raw 32-bit words: [0] active [1] x [2] y [3] pressure
+ * [6] device (2 = pen, 1 = finger) [7] flags (0x20000 = pen side button)
+ * [8] time in ms. Records stay there after the contact lifted, so only a
+ * record with a newer time than the last one used counts.
+ *
+ * A contact begins and ends with InkView's pointer events. Each event brings
+ * up to five new pen points, which keeps fast strokes round. Several records
+ * in the newest report (GetTouchSection(0, k)) are taken as several fingers;
+ * that part is an assumption until a device log shows it.
  */
-#define SLOTS 5
-typedef struct {
-    int down, pen, ignored;
-    int x, y;
-    int ts;
-    double seen; /* when InkView last reported this contact */
-} slot_t;
-static slot_t g_slot[SLOTS];
+#define FRAMES 5
+#define MAXC 5
+typedef struct { int x, y, pr, flags, ts; } samp_t;
+
 static int g_pen_down;
+static int g_last_ts, g_have_ts; /* time of the newest pen record already used */
+static int g_floor_ts, g_have_floor; /* records up to this time belong to earlier contacts */
+static double g_pen_seen;
+static struct { int x, y; } g_fing[MAXC];
+static int g_nfing;      /* fingers passed on to Obsidian now */
+static int g_fing_block; /* this contact's fingers are ignored (hand, or gesture over) */
+static int g_contact;    /* between InkView's pointer down and up */
+static int g_contact_used, g_down_x, g_down_y, g_multi_logged;
 static long g_hist_pts;
 
 static void pen_point(int phase, int x, int y, int pressure, int flags, double now)
@@ -725,7 +735,7 @@ static void pen_point(int phase, int x, int y, int pressure, int flags, double n
             g_penup_at = now;
         }
         in_pen('u', vx, vy, 0, 0);
-        if (cfg.log_points)
+        if (cfg.log_points || cfg.log_touch)
             logf_("pen stroke: %ld points in %.0f ms (%.0f/s), live ink %d", g_st.pts, now - g_st.t0,
                   now > g_st.t0 ? g_st.pts * 1000.0 / (now - g_st.t0) : 0.0, g_ink);
         g_ink = 0;
@@ -733,108 +743,173 @@ static void pen_point(int phase, int x, int y, int pressure, int flags, double n
     }
 }
 
-/* one record of one slot */
-static void slot_sample(int s, const int *w, double now)
+static void fingers_up(void)
 {
-    slot_t *t = &g_slot[s];
-    int active = w[0] != 0, x = w[1], y = w[2], pressure = w[3], dev = w[6], flags = w[7];
-    t->ts = w[8];
-    if (active)
-        t->seen = now;
-    if (active && !t->down) {
-        t->down = 1;
-        t->pen = dev == 2;
-        t->x = x;
-        t->y = y;
-        /* the bar is handled by the pointer events; outside the view nothing happens */
-        t->ignored = !r_has(g_view, x, y);
-        if (!t->ignored && t->pen && g_pen_down)
-            t->ignored = 1;
-        /* a finger that lands while the pen writes, or right after it, is the hand */
-        if (!t->ignored && !t->pen && (g_pen_down || (g_seen_pen && now - g_last_pen_ms < cfg.palm_ms)))
-            t->ignored = 1;
-        if (cfg.log_touch)
-            logf_("touch down slot %d %s at %d,%d p=%d flags=0x%x%s", s, t->pen ? "pen" : "finger", x, y,
-                  pressure, flags, t->ignored ? " (ignored)" : "");
-        if (t->ignored)
-            return;
-        if (t->pen)
-            pen_point('d', x, y, pressure, flags, now);
-        else
-            in_touch('d', s, x - g_view.x0, y - g_view.y0);
-    } else if (active && t->down) {
-        if (x == t->x && y == t->y)
-            return;
-        t->x = x;
-        t->y = y;
-        if (t->ignored)
-            return;
-        if (t->pen)
-            pen_point('m', x, y, pressure, flags, now);
-        else
-            in_touch('m', s, x - g_view.x0, y - g_view.y0);
-    } else if (!active && t->down) {
-        t->down = 0;
-        if (cfg.log_touch)
-            logf_("touch up slot %d", s);
-        if (t->ignored)
-            return;
-        if (t->pen)
-            pen_point('u', t->x, t->y, 0, 0, now);
-        else
-            in_touch('u', s, t->x - g_view.x0, t->y - g_view.y0);
+    for (int k = g_nfing - 1; k >= 0; k--)
+        in_touch('u', k, g_fing[k].x - g_view.x0, g_fing[k].y - g_view.y0);
+    g_nfing = 0;
+}
+
+static int newer(int ts, int than) { return (int)((unsigned)ts - (unsigned)than) > 0; }
+
+/* the records of report i: one in the usual case */
+static int frame_records(int i, const int *out[MAXC])
+{
+    unsigned int len = GetTouchContainerLength(i);
+    if (len == 0)
+        return 0;
+    if (len == 1) {
+        out[0] = (const int *)GetLastTouchSection(i);
+        return out[0] != NULL;
     }
+    int n = 0;
+    for (unsigned int k = 0; k < len && n < MAXC; k++) {
+        const int *w = (const int *)GetTouchSection(i, k);
+        if (w)
+            out[n++] = w;
+    }
+    return n;
 }
 
-static void slot_release(int s, double now)
+static void read_touch(double now)
 {
-    int w[12] = {0};
-    w[1] = g_slot[s].x;
-    w[2] = g_slot[s].y;
-    w[8] = g_slot[s].ts;
-    slot_sample(s, w, now);
-}
-
-/*
- * Called only from InkView's touch events. Between events a slot's container
- * can be empty although the pen is still down (device, test 5: every look from
- * the timer ended the stroke, and the next event began a new one, which gave
- * dots). So an empty container ends nothing; a contact ends when its record
- * says so or when InkView reports the pointer as lifted.
- */
-static void scan_touch(double now)
-{
-    for (int s = 0; s < SLOTS; s++) {
-        slot_t *t = &g_slot[s];
-        unsigned int len = GetTouchContainerLength(s);
-        if (len == 0)
-            continue;
-        /* Records since the last look, oldest first, so a fast pen stroke keeps
-         * all its points. Only records with a newer time are taken; if the
-         * history is not usable the last record below still is. */
-        if (cfg.touch_history && t->down && t->pen && len > 1) {
-            unsigned int from = len > 64 ? len - 64 : 0;
-            for (unsigned int n = from; n + 1 < len; n++) {
-                const int *w = (const int *)GetTouchSection(s, n);
-                if (w && w[0] && w[6] == 2 && (int)(w[8] - t->ts) > 0) {
-                    g_hist_pts++;
-                    slot_sample(s, w, now);
+    samp_t pen[FRAMES * MAXC];
+    int np = 0, nf = 0, other_new = 0;
+    struct { int x, y; } fing[MAXC];
+    for (int i = FRAMES - 1; i >= 0; i--) {
+        const int *rec[MAXC];
+        int n = frame_records(i, rec);
+        if (i == 0 && n > 1 && cfg.log_touch && !g_multi_logged) {
+            g_multi_logged = 1;
+            for (int k = 0; k < n; k++)
+                logf_("newest report has %d records: #%d active=%d %d,%d p=%d dev=%d ts=%d", n, k, rec[k][0],
+                      rec[k][1], rec[k][2], rec[k][3], rec[k][6], rec[k][8]);
+        }
+        for (int k = 0; k < n; k++) {
+            const int *w = rec[k];
+            if (!w[0])
+                continue;
+            if (w[6] == 2) {
+                if (g_have_ts && !newer(w[8], g_last_ts))
+                    continue;
+                samp_t sm = {w[1], w[2], w[3], w[7], w[8]};
+                int j = np++;
+                while (j > 0 && newer(pen[j - 1].ts, sm.ts)) { /* oldest first */
+                    pen[j] = pen[j - 1];
+                    j--;
+                }
+                pen[j] = sm;
+            } else if (!g_have_floor || newer(w[8], g_floor_ts)) {
+                other_new = 1;
+                if (i == 0 && nf < MAXC) {
+                    fing[nf].x = w[1];
+                    fing[nf].y = w[2];
+                    nf++;
                 }
             }
         }
-        const int *w = (const int *)GetLastTouchSection(s);
-        if (w)
-            slot_sample(s, w, now);
     }
+    if (np) {
+        if (g_nfing) { /* the pen arrived: what touched before was the hand */
+            fingers_up();
+        }
+        g_fing_block = 1;
+        g_contact_used = 1;
+        for (int j = 0; j < np; j++) {
+            if (!g_pen_down) {
+                if (cfg.log_touch)
+                    logf_("pen down at %d,%d p=%d flags=0x%x", pen[j].x, pen[j].y, pen[j].pr, pen[j].flags);
+                pen_point('d', pen[j].x, pen[j].y, pen[j].pr, pen[j].flags, now);
+            } else {
+                pen_point('m', pen[j].x, pen[j].y, pen[j].pr, pen[j].flags, now);
+            }
+        }
+        if (np > 1)
+            g_hist_pts += np - 1;
+        g_last_ts = pen[np - 1].ts;
+        g_have_ts = 1;
+        g_pen_seen = now;
+        return;
+    }
+    if (g_pen_down) {
+        /* the hand still reports but the pen does not: the pen lifted */
+        if (other_new && now - g_pen_seen > 150) {
+            if (cfg.log_touch)
+                logf_("pen up (no pen reports for %.0f ms)", now - g_pen_seen);
+            pen_point('u', g_lx, g_ly, 0, 0, now);
+        }
+        return;
+    }
+    if (g_fing_block || nf == 0)
+        return; /* no news is not a lift: the pointer-up event ends a contact */
+    if (g_nfing == 0) {
+        /* a finger right after the pen is the hand settling; outside the view nothing happens */
+        if ((g_seen_pen && now - g_last_pen_ms < cfg.palm_ms) || !r_has(g_view, fing[0].x, fing[0].y)) {
+            g_fing_block = 1;
+            g_contact_used = 1;
+            if (cfg.log_touch)
+                logf_("finger at %d,%d ignored", fing[0].x, fing[0].y);
+            return;
+        }
+    }
+    if (nf < g_nfing) { /* one finger of a gesture lifted: the gesture is over */
+        fingers_up();
+        g_fing_block = 1;
+        return;
+    }
+    for (int k = 0; k < nf; k++) {
+        if (k >= g_nfing) {
+            if (cfg.log_touch)
+                logf_("finger %d down at %d,%d", k, fing[k].x, fing[k].y);
+            in_touch('d', k, fing[k].x - g_view.x0, fing[k].y - g_view.y0);
+        } else if (fing[k].x != g_fing[k].x || fing[k].y != g_fing[k].y) {
+            in_touch('m', k, fing[k].x - g_view.x0, fing[k].y - g_view.y0);
+        }
+        g_fing[k].x = fing[k].x;
+        g_fing[k].y = fing[k].y;
+    }
+    g_nfing = nf;
+    g_contact_used = 1;
 }
 
-static int any_touch(void)
+static void contact_end(int x, int y, double now)
 {
-    for (int s = 0; s < SLOTS; s++)
-        if (g_slot[s].down && !g_slot[s].ignored)
-            return 1;
-    return 0;
+    if (g_pen_down)
+        pen_point('u', g_lx, g_ly, 0, 0, now);
+    if (g_nfing) {
+        if (cfg.log_touch)
+            logf_("%d finger(s) up", g_nfing);
+        fingers_up();
+    } else if (!g_contact_used && g_contact && r_has(g_view, g_down_x, g_down_y) &&
+               !(g_seen_pen && now - g_last_pen_ms < cfg.palm_ms)) {
+        /* InkView gave no record for this contact (happens on short taps): a finger tap */
+        if (cfg.log_touch)
+            logf_("tap at %d,%d without touch record", x, y);
+        in_touch('d', 0, g_down_x - g_view.x0, g_down_y - g_view.y0);
+        in_touch('u', 0, x - g_view.x0, y - g_view.y0);
+    }
+    /* everything in the reports now is history */
+    for (int i = 0; i < FRAMES; i++) {
+        const int *rec[MAXC];
+        int n = frame_records(i, rec);
+        for (int k = 0; k < n; k++) {
+            if (!g_have_floor || newer(rec[k][8], g_floor_ts)) {
+                g_floor_ts = rec[k][8];
+                g_have_floor = 1;
+            }
+            if (!g_have_ts || newer(rec[k][8], g_last_ts)) {
+                g_last_ts = rec[k][8];
+                g_have_ts = 1;
+            }
+        }
+    }
+    g_fing_block = 0;
+    g_contact = 0;
+    g_contact_used = 0;
+    g_multi_logged = 0;
 }
+
+static int any_touch(void) { return g_pen_down || g_nfing > 0; }
 
 static void pointer(int type, int x, int y)
 {
@@ -846,26 +921,23 @@ static void pointer(int type, int x, int y)
             g_bar_press = 0;
             if (y < BAR_H)
                 on_bar_tap(x);
+            contact_end(x, y, now);
         }
         return;
     }
-    scan_touch(now);
-    if (type == EVT_POINTERUP) {
-        /* InkView says the pointer lifted: a slot stays down only if its record
-         * clearly shows another contact that is still active somewhere else */
-        for (int s = 0; s < SLOTS; s++) {
-            slot_t *t = &g_slot[s];
-            if (!t->down)
-                continue;
-            int dx = t->x - x, dy = t->y - y, near = dx * dx + dy * dy < 80 * 80;
-            const int *w = GetTouchContainerLength(s) ? (const int *)GetLastTouchSection(s) : NULL;
-            if (near || !w || !w[0]) {
-                if (cfg.log_touch)
-                    logf_("pointer up at %d,%d ends slot %d", x, y, s);
-                slot_release(s, now);
-            }
-        }
+    if (type == EVT_POINTERDOWN) {
+        g_contact = 1;
+        g_contact_used = 0;
+        g_down_x = x;
+        g_down_y = y;
+        if (cfg.log_touch)
+            logf_("pointer down at %d,%d (reports: %u %u %u %u %u records)", x, y, GetTouchContainerLength(0),
+                  GetTouchContainerLength(1), GetTouchContainerLength(2), GetTouchContainerLength(3),
+                  GetTouchContainerLength(4));
     }
+    read_touch(now);
+    if (type == EVT_POINTERUP)
+        contact_end(x, y, now);
 }
 
 /* ---------- periodic work ---------- */
@@ -1015,13 +1087,6 @@ static void tick(void)
 #ifdef WAYLAND
     wl_tick(now);
 #endif
-    /* a contact with no event for a long time is gone (a missed lift) */
-    for (int s = 0; s < SLOTS; s++)
-        if (g_slot[s].down && now - g_slot[s].seen > cfg.stuck_ms) {
-            if (cfg.log_touch)
-                logf_("slot %d: no event for %d ms, released", s, cfg.stuck_ms);
-            slot_release(s, now);
-        }
 #ifdef WAYLAND
     if (!g_shown && g_front && fb_open()) {
 #else
@@ -1072,7 +1137,8 @@ static int handler(int type, int par1, int par2)
     case EVT_POINTERUP:
     case EVT_MTSYNC:
         if (type == EVT_MTSYNC) {
-            scan_touch(now_ms());
+            if (!g_bar_press)
+                read_touch(now_ms());
             return 1;
         }
         pointer(type == EVT_POINTERDRAG ? EVT_POINTERMOVE : type, par1, par2);
@@ -1099,7 +1165,7 @@ int main(void)
         cfg.poll_ms = 10; /* the display server runs from the tick */
     logf_("direct mode: this app is the display server (Wayland)");
 #endif
-    logf_("---- obsidian bridge 7 start: run_dir %s, fast %s, settle %s, live ink %d ----", cfg.run_dir,
+    logf_("---- obsidian bridge 8 start: run_dir %s, fast %s, settle %s, live ink %d ----", cfg.run_dir,
           cfg.fast_update, cfg.settle_update, cfg.live_ink);
     InkViewMain(handler);
     logf_("---- end ----");
