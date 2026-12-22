@@ -246,6 +246,8 @@ class Damage:
         self.d.damage_query_version()
         self.top_title = None
         self.n_windows = 0
+        self.popups = 0
+        self.xg = None
         self.dmg = scr.root.damage_create(damage.DamageReportRawRectangles)
         self.ev = self.d.extension_event.DamageNotify
         self.d.sync()
@@ -259,10 +261,13 @@ class Damage:
         n = 0
         self.top_title = None
         self.n_windows = 0
+        self.popups = 0
         try:
             for w in self.d.screen().root.query_tree().children:
                 a = w.get_attributes()
                 g = w.get_geometry()
+                if a.map_state == X.IsViewable and a.override_redirect and g.width > 20 and g.height > 20:
+                    self.popups += 1  # the list of a dropdown: its own X window
                 if a.map_state != X.IsViewable or a.override_redirect or g.width < 300:
                     continue
                 try:
@@ -282,13 +287,27 @@ class Damage:
 
     # --- input for windows that are not Obsidian pages (native file dialogs) ---
     def x_pointer(self, phase, x, y):
+        """A tap is a click; a vertical drag turns the mouse wheel (lists scroll)."""
         from Xlib import X
         from Xlib.ext import xtest
-        xtest.fake_input(self.d, X.MotionNotify, x=int(x), y=int(y))
+        x, y = int(x), int(y)
+        xtest.fake_input(self.d, X.MotionNotify, x=x, y=y)
         if phase == "d":
-            xtest.fake_input(self.d, X.ButtonPress, 1)
+            self.xg = [y, y, False]  # start y, last wheel y, scrolled
+        elif phase == "m" and self.xg:
+            if abs(y - self.xg[0]) > 25:
+                self.xg[2] = True
+            while self.xg[2] and abs(y - self.xg[1]) >= 40:
+                up = y < self.xg[1]  # finger moves up: content moves up
+                self.xg[1] += -40 if up else 40
+                b = 5 if up else 4
+                xtest.fake_input(self.d, X.ButtonPress, b)
+                xtest.fake_input(self.d, X.ButtonRelease, b)
         elif phase == "u":
-            xtest.fake_input(self.d, X.ButtonRelease, 1)
+            if self.xg and not self.xg[2]:
+                xtest.fake_input(self.d, X.ButtonPress, 1)
+                xtest.fake_input(self.d, X.ButtonRelease, 1)
+            self.xg = None
         self.d.sync()
 
     def x_key(self, keysym, shift=False):
@@ -479,7 +498,9 @@ def main():
         if c in ("P", "T") and len(p) >= 5:
             # a native window (file dialog) is in front: it only takes X input
             if p[1] == "d":
-                gesture_x = x_route
+                if not x_route:
+                    dmg.fit_windows()  # a dropdown list may have opened just now
+                gesture_x = x_route or dmg.popups > 0
             if gesture_x:
                 xy = (p[2], p[3]) if c == "P" else (p[3], p[4])
                 dmg.x_pointer(p[1], float(xy[0]), float(xy[1]))
