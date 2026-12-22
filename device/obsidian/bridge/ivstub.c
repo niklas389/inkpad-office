@@ -84,6 +84,7 @@ static void ptr(const char *dev, char ph, int x, int y, int pr)
 {
     touch_n = 1;
     touch[0] = ph != 'u'; touch[1] = x; touch[2] = y; touch[3] = pr;
+    touch[4] = 2000; touch[5] = 1800; /* raw values as on the device */
     touch[6] = !strcmp(dev, "pen") ? 2 : 1; touch[7] = 65537;
     hnd(ph == 'd' ? EVT_POINTERDOWN : ph == 'u' ? EVT_POINTERUP : EVT_POINTERMOVE, x, y);
 }

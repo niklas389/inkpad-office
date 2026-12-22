@@ -391,7 +391,9 @@ static int parse_rects(const char *s, rect *out, int max)
     return n;
 }
 
-static double g_saved_at; /* when Obsidian reported the last stroke as drawn */
+static double g_saved_at;   /* when the plugin reported a stroke as saved and drawn */
+static double g_fn_down_at; /* when the plugin reported that it saw the pen go down */
+static double g_stroke_at, g_penup_at; /* our last live stroke: start and end */
 
 static void on_line(char *l)
 {
@@ -429,9 +431,11 @@ static void on_line(char *l)
     case 'S':
         set_status(l[1] ? l + 2 : "");
         break;
-    case 'E':
+    case 'E': /* what the handwriting plugin reports about our pen input */
         if (!strncmp(l + 2, "saved", 5))
             g_saved_at = now_ms();
+        else if (!strncmp(l + 2, "pen-down", 8))
+            g_fn_down_at = now_ms();
         break;
     }
 }
@@ -642,6 +646,7 @@ static void pointer(int type, int x, int y)
             g_last_pen_ms = now;
             g_ink = cfg.live_ink && !side && in_ink_zone(vx, vy);
             if (g_ink) {
+                g_stroke_at = now;
                 g_ink_hold_until = 1e18;
                 stamp_line(x, y, x, y, ink_width(), &g_ink_box);
                 g_st.strokes++;
@@ -670,6 +675,7 @@ static void pointer(int type, int x, int y)
             if (g_ink) {
                 stamp_line(g_lx, g_ly, x, y, ink_width(), &g_ink_box);
                 g_ink_hold_until = now + cfg.ink_hold_ms;
+                g_penup_at = now;
             }
             agent_send("P u %d %d 0 0 0 0", vx, vy);
             if (cfg.log_points)
@@ -709,7 +715,21 @@ static void flush_screen(double now)
     if (g_ink || now < g_ink_hold_until)
         return; /* the pen is writing: live ink stays on top */
     if (r_valid(g_ink_box)) {
-        /* the pen rested: Obsidian's picture of the strokes replaces live ink */
+        /* the pen rested: Obsidian's picture of the strokes replaces live ink,
+         * but not before the plugin says it has drawn the last stroke */
+        int seen = g_fn_down_at >= g_stroke_at - 50, saved = g_saved_at >= g_stroke_at;
+        if (!saved && now - g_penup_at < 4000)
+            return;
+        if (!saved) {
+            logf_("stroke not confirmed by the plugin after 4 s (pen-down %s)", seen ? "seen" : "NOT seen");
+            set_status(seen ? "Stroke not saved by plugin" : "Pen did not reach plugin");
+        } else {
+            if (!strncmp(g_status, "Stroke not", 10) || !strncmp(g_status, "Pen did", 7))
+                set_status("Obsidian connected");
+        }
+        if (saved && cfg.log_points) {
+            logf_("plugin saved the stroke %.0f ms after pen-up", g_saved_at - g_penup_at);
+        }
         rect v = {g_ink_box.x0 - g_view.x0, g_ink_box.y0 - g_view.y0, g_ink_box.x1 - g_view.x0,
                   g_ink_box.y1 - g_view.y0};
         pending_add(v);
@@ -812,7 +832,7 @@ int main(void)
     mkdir(LOG_DIR, 0755);
     g_log = fopen(getenv("OBS_BRIDGE_LOG") ? getenv("OBS_BRIDGE_LOG") : LOG_DIR "/obsidian-bridge.log", "a");
     cfg_load();
-    logf_("---- obsidian bridge 2 start: run_dir %s, fast %s, settle %s, live ink %d ----", cfg.run_dir,
+    logf_("---- obsidian bridge 3 start: run_dir %s, fast %s, settle %s, live ink %d ----", cfg.run_dir,
           cfg.fast_update, cfg.settle_update, cfg.live_ink);
     InkViewMain(handler);
     logf_("---- end ----");

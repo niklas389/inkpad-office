@@ -52,6 +52,7 @@ class CDP:
         self.pending = {}
         self.last_try = 0.0
         self.on_event = None
+        self.errors = 0
         self.pages = {}
         self.session = None
 
@@ -222,6 +223,9 @@ class CDP:
                 except ValueError:
                     continue
                 cb = self.pending.pop(msg.get("id"), None)
+                if "error" in msg and self.errors < 20:
+                    self.errors += 1
+                    log("devtools error:", json.dumps(msg["error"])[:200])
                 if cb:
                     cb(msg)
                 elif msg.get("method") == "Runtime.bindingCalled" and self.on_event:
@@ -517,8 +521,9 @@ def main():
             ph = p[1]
             x, y = float(p[2]) / SCALE, float(p[3]) / SCALE
             force = max(0.0, min(1.0, float(p[4]) / 4095.0))
-            ev = {"x": x, "y": y, "button": "left", "pointerType": "pen",
-                  "tiltX": int(p[5]), "tiltY": int(p[6])}
+            # No tilt: InkView's two extra values (about 400..4200) are not degrees,
+            # and DevTools rejects the whole event when tilt is outside -90..90.
+            ev = {"x": x, "y": y, "button": "left", "pointerType": "pen"}
             if ph == "d":
                 pen_down = True
                 ev.update(type="mousePressed", buttons=1, clickCount=1, force=max(force, 0.02))
