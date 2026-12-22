@@ -40,7 +40,7 @@ bool template_from_name(const std::string &s, Template &out) {
 
 RectF Stroke::bounds() const {
     RectF r;
-    float rad = width * (tool == Tool::Calligraphy ? 1.0f : 0.5f) + 1;
+    float rad = width * (tool == Tool::Calligraphy ? 1.0f : wide_pressure ? 0.8f : 0.5f) + 1;
     for (const Sample &s : samples) r.add(s.x, s.y, rad);
     return r;
 }

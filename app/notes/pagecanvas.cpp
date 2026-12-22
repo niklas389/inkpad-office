@@ -33,6 +33,7 @@ void PageCanvas::settle() {
     m_pendingRect = RectF{};
     if (m_pendingSave && m_backend) m_backend->edited(false);
     m_pendingSave = false;
+    if (m_backend) m_backend->penBusy = m_phase != Phase::Idle;
     qInfo() << "settled (repaint queued, saved) in" << t.elapsed() << "ms";
 }
 
@@ -118,6 +119,7 @@ QPointF PageCanvas::toScreen(float px, float py) const {
 void PageCanvas::rerenderAll() {
     m_settle.stop();
     m_pendingRect = RectF{};
+    if (m_pendingSave) m_settle.start();  // everything is drawn anew, but not saved
     updateGeometry();
     Page *p = m_backend ? m_backend->page() : nullptr;
     if (!p || width() < 1 || height() < 1) {
@@ -147,10 +149,10 @@ void PageCanvas::renderItemRect(QRect ir) {
     RectF view{(pr.left() - m_ox) / m_scale, (pr.top() - m_oy) / m_scale,
                (pr.right() + 1 - m_ox) / m_scale, (pr.bottom() + 1 - m_oy) / m_scale};
     render_page(*p, g, view, m_scale);
-    if (!m_backend->backgroundFile(*p).isEmpty()) {
+    if (m_backend->hasBackground(*p)) {
         // PDF background for the whole view, cached until page/zoom/pan change
         const QString key = QStringLiteral("%1/%2/%3/%4/%5x%6").arg(QString::fromStdString(p->id)).arg(m_scale).arg(m_ox).arg(m_oy)
-                                .arg(m_img.width()).arg(m_img.height());
+                                .arg(m_img.width()).arg(m_img.height()) + m_backend->backgroundKey(*p);
         if (key != m_bgKey) {
             QElapsedTimer t;
             t.start();
@@ -163,7 +165,7 @@ void PageCanvas::renderItemRect(QRect ir) {
             for (int y = 0; y < part.height(); y++)
                 memcpy(m_bg.scanLine(pageItem.top() + y) + pageItem.left(), part.constScanLine(y), (size_t)part.width());
             m_bgKey = key;
-            qInfo() << "PDF background rendered in" << t.elapsed() << "ms";
+            qInfo() << "page background rendered in" << t.elapsed() << "ms";
         }
         for (int y = 0; y < g.height; y++) {
             uchar *row = &g.px[(size_t)y * g.width];
@@ -303,6 +305,8 @@ void PageCanvas::scheduleFlush() {
 
 void PageCanvas::begin(QPointF itemPos, float pressure) {
     if (!m_backend || !m_backend->editor()) return;
+    if (!m_backend->canEdit()) return;  // the tool bar says why
+    m_backend->penBusy = true;
     m_settle.stop();  // keep deferring while the user keeps writing
     QPointF pp = toPage(itemPos);
     const QString mode = m_forceMode.isEmpty() ? m_backend->mode() : m_forceMode;
@@ -317,6 +321,7 @@ void PageCanvas::begin(QPointF itemPos, float pressure) {
         m_stroke->tool = m_backend->toolEnum();
         m_stroke->width = m_backend->strokeWidth();
         m_stroke->created_ms = now_ms();
+        m_backend->prepareStroke(*m_stroke);
         Sample s;
         s.x = (float)pp.x();
         s.y = (float)pp.y();
@@ -369,7 +374,8 @@ void PageCanvas::move(QPointF itemPos, float pressure) {
         m_statMaxGap = std::max(m_statMaxGap, gap);
         if (m_stroke->tool != Tool::Highlighter) {
             float w = m_stroke->width;
-            if (m_stroke->tool == Tool::Ballpoint || m_stroke->tool == Tool::Pencil) w *= 0.6f + 0.4f * pressure;
+            if (m_stroke->wide_pressure && m_stroke->tool == Tool::Ballpoint) w *= 0.4f + 1.2f * pressure;
+            else if (m_stroke->tool == Tool::Ballpoint || m_stroke->tool == Tool::Pencil) w *= 0.6f + 0.4f * pressure;
             liveSegment(last.x, last.y, s.x, s.y, w);
         }
         m_stroke->samples.push_back(s);
@@ -412,6 +418,7 @@ void PageCanvas::end() {
         t.start();
         RectF r = m_stroke->bounds();
         size_t n = m_stroke->samples.size();
+        m_backend->prepareStroke(*m_stroke);
         ed->add_stroke(page, layer, m_stroke);
         m_stroke.reset();
         if (m_fastInk && inkbridge::available()) {
@@ -468,6 +475,7 @@ void PageCanvas::end() {
     m_path.clear();
     m_phase = Phase::Idle;
     if (m_pendingSave || !m_pendingRect.empty()) m_settle.start();
+    else m_backend->penBusy = false;
 }
 
 // Fast path for erasing: copy the rendered page image straight into the
@@ -798,6 +806,7 @@ void PageCanvas::cancelStroke() {
     m_phase = Phase::Idle;
     update();  // repaint over any live ink already on screen
     if (m_pendingSave || !m_pendingRect.empty()) m_settle.start();
+    else if (m_backend) m_backend->penBusy = false;
 }
 
 void PageCanvas::mousePressEvent(QMouseEvent *e) {

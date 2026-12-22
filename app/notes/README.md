@@ -33,6 +33,19 @@ Log: `inkpad-office/notes.log`.
 - House button (top left of the library's top level only, theme icon `home`): saves and quits, so the system shows the home screen. (`state/last_notebook` in notes.ini is reopened at start if set; the button now always clears it.)
 - Crash reports: on a fatal signal, `notes.log` gets the fault address, PC, LR and code pointers from the stack as `module+offset` (the binary exports its symbols for this).
 
+## Obsidian vault: FineNotes notebooks, ordinary notes, LiveSync
+
+"Obsidian vault" on the library's top level opens `Vault/` on the device storage (`INKNOTES_VAULT`).
+
+- **FineNotes notebooks** (FineNotes 3 layout, "device pages") open in the normal editor. `finenotes/engine.ts` wraps FineNotes' own model code (v3.2.0, bundled into `finenotes/finenotes.js` by `finenotes/build.sh <FineNotes folder>`), run by QuickJS-ng (`quickjs/`, see its README for why not Qt's engine) on a thread of its own (`fnengine.cpp`). The InkPad is one more FineNotes device: it only ever writes `<page>.<device>.md` and `_meta.<device>.md`; FineNotes merges them. The device id is in `inkpad-office/finenotes.ini`, never in the vault.
+- What the app cannot edit (pictures, text boxes, sticky notes, tables, graphs, equations, tape, PDF pages) is drawn under the ink and left as it is (`vaultnotebook.cpp`). Graphs and equations show as labelled boxes. Notebooks in an older format, newer than this FineNotes, still syncing, or set read-only open view only, with the reason in the tool bar.
+- Other devices' changes are looked for every 4 s while the pen rests. If the notebook took more than 1.5 s to read, a message asks for a tap on refresh instead. A reload empties the undo history.
+- **Ordinary notes** are shown page by page, view only (`markdownview.cpp`): links, pictures from the vault, tables, callouts, highlights. Math stays as text; web links do nothing.
+- **LiveSync**: `livesync/livesync.sh` runs Self-hosted LiveSync's command line client (Node, armhf) while the app is open and 30 s longer. It lives in `applications/inkpad-livesync/` (script, `node`, `client/dist`, `client/node_modules`). State, settings and log: `inkpad-office/livesync/`. Set-up reads `inkpad-office/livesync-setup.txt` (setup URI, passphrase) once and deletes it; the first copy only goes into an empty vault folder.
+- Tests: `INKNOTES_VAULTTEST=<notebook>` with `INKNOTES_STEPS=draw,erase,...` edits a notebook as a person would; `INKNOTES_TOUR=<prefix>` takes screenshots of the vault's screens and, if a setup file is there, sets LiveSync up.
+
+Licence: `finenotes/` contains FineNotes code (GPL-3.0-or-later), so the app as a whole may only be passed on under the GPL.
+
 ## Build
 
 ```sh

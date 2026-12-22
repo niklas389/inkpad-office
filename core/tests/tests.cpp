@@ -283,7 +283,35 @@ static void test_undo_group() {
     CHECK(nb.pages[0].layers[0].strokes.size() == 1);
 }
 
+// What the app needs for notebooks another program owns.
+static void test_foreign_pages() {
+    Notebook nb = new_notebook("f");
+    Editor ed(nb);
+    auto s = std::make_shared<Stroke>();
+    s->src = 7;
+    s->wide_pressure = true;
+    s->width = 10;
+    for (int i = 0; i <= 40; i++) s->samples.push_back({100.0f + i * 10, 200, 1, 0});
+    ed.add_stroke(0, 0, s);
+    CHECK(s->bounds().y0 <= 200 - 8);  // full pressure is 1.6x the width
+    ed.set_paper(0, "a");
+    CHECK(nb.pages[0].paper == "a" && ed.manifest_dirty());
+    CHECK(ed.undo() && nb.pages[0].paper.empty() && ed.redo());
+    // pieces and moved strokes remember where they come from
+    CHECK(ed.erase_area(0, 0, {{300, 150}, {300, 250}}, 10) == 1);
+    const auto &left = nb.pages[0].layers[0].strokes;
+    CHECK(left.size() == 2 && left[0]->cut && left[1]->src == 7);
+    const size_t at = ed.duplicate_page(0);
+    CHECK(at == 1 && nb.pages[1].copied_from == nb.pages[0].id && nb.pages[1].paper == "a");
+    Page p = new_page(Template::Blank);
+    p.paper = "b";
+    CHECK(ed.insert_page(0, p) == 1 && nb.pages[1].paper == "b" && nb.pages.size() == 3);
+    CHECK(ed.dirty_pages().count(nb.pages[1].id) == 1);
+    CHECK(ed.undo() && nb.pages.size() == 2);
+}
+
 int main() {
+    test_foreign_pages();
     test_json();
     test_storage_roundtrip();
     test_undo_redo();
