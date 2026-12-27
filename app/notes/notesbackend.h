@@ -150,6 +150,7 @@ public:
     QString backgroundKey(const inkcore::Page &p) const { return m_vn ? m_vn->paintKey(p) : QString(); }
     // a stroke about to be written into the open notebook
     void prepareStroke(inkcore::Stroke &s) const { if (m_vn) VaultNotebook::adapt(s); }
+    void setInUse(bool inUse);  // no looking for changes while nobody reads
     bool penBusy = false;  // set by the page view: ink not handed over yet
     QImage renderPage(const inkcore::Page &p, const QString &folder, int width);
     inkcore::Editor *editor() { return m_ed.get(); }
@@ -162,6 +163,7 @@ public:
     void edited(bool full = true);
 
 signals:
+    void vaultWritten();
     void docChanged();
     void notebooksChanged();
     void documentChanged();

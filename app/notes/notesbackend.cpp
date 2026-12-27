@@ -262,6 +262,7 @@ void NotesBackend::createNotebook(const QString &title) {
             setStatus(QStringLiteral("Cannot create the notebook"));
             return;
         }
+        emit vaultWritten();
         m_vault.forget();
         refresh();
         openNotebook(file);
@@ -967,8 +968,18 @@ void NotesBackend::saveVault() {
     m_ed->mark_saved();
     m_saving++;
     m_vn->save(*m_nb, changed);
+    emit vaultWritten();
     m_thumbRev++;
     emit thumbsChanged();
+}
+
+void NotesBackend::setInUse(bool inUse) {
+    if (inUse && m_vn) {
+        reloadVault();
+        m_poll.start();
+    } else {
+        m_poll.stop();
+    }
 }
 
 // Another device's pages arrived: show them, unless ink is on its way.

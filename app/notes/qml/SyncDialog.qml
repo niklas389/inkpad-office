@@ -29,8 +29,10 @@ Rectangle {
         Text {
             visible: sync.installed && sync.configured
             width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 26; lineHeight: 1.2
-            text: "Changes are sent and fetched while InkPad Notes is open and Wi-Fi is on. " +
-                  "Close the app half a minute before you connect the InkPad to a computer as storage.\n\n" +
+            text: "To save battery, changes are sent and fetched only while you use InkPad Notes with Wi-Fi on. " +
+                  "Two minutes without a touch, the lock or another app pause it; what you wrote last is still sent first, for at most 45 seconds. " +
+                  "The InkPad then switches Wi-Fi off by itself, so it may have to be connected again when you return.\n\n" +
+                  "Close the app a minute before you connect the InkPad to a computer as storage.\n\n" +
                   "The server's address and password are kept on this InkPad in inkpad-office/livesync/settings.json, only lightly scrambled: anyone with the device can read them."
         }
         Row {
@@ -41,6 +43,7 @@ Rectangle {
                 text: sync.setupFileFound ? "Set up now" : "Setup file not found yet"
                 onClicked: sync.setUp()
             }
+            Btn { visible: sync.installed && !sync.online; text: "Connect Wi-Fi"; onClicked: sync.connectWifi() }
             Btn { text: "Check again"; onClicked: sync.check() }
             Btn { text: "Close"; onClicked: dlg.visible = false }
         }

@@ -202,6 +202,8 @@ int main(int argc, char *argv[]) {
     NotesBackend backend;
     LiveSync sync(backend.vaultRoot());
     QObject::connect(&sync, &LiveSync::filesArrived, &backend, [&backend] { if (!backend.isOpen()) backend.refresh(); });
+    QObject::connect(&backend, &NotesBackend::vaultWritten, &sync, &LiveSync::written);
+    QObject::connect(&sync, &LiveSync::inUseChanged, &backend, &NotesBackend::setInUse);
     sync.start();
     QLocalServer instanceServer;
     QLocalServer::removeServer(QStringLiteral("inkpad-notes"));  // stale socket after a crash
@@ -224,6 +226,7 @@ int main(int argc, char *argv[]) {
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &backend, [&backend] {
         if (backend.isOpen()) backend.closeNotebook();
     });
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &sync, &LiveSync::leave);  // after the save above
 
     QQmlApplicationEngine engine;
     engine.addImportPath(QStringLiteral("/ebrmain/qml"));
