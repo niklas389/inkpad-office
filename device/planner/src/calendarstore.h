@@ -45,7 +45,13 @@ public:
     Q_INVOKABLE void reloadConfig();
     // Reread cache files the planner updated; periodic refresh on/off.
     Q_INVOKABLE void reloadIfChanged();
-    void setAutoRefresh(bool on) { on ? m_timer.start() : m_timer.stop(); }
+    void setAutoRefresh(bool on) { m_auto = on; on ? m_timer.start() : m_timer.stop(); }
+    // Older than the update interval.
+    bool refreshDue() const
+    {
+        return configured() && (!m_lastSync.isValid()
+                                || m_lastSync.addMSecs(m_timer.interval()) <= QDateTime::currentDateTime());
+    }
 
 signals:
     void changed();
@@ -79,6 +85,7 @@ private:
     bool m_anyFetched = false;
     QNetworkAccessManager m_net;
     QTimer m_timer;
+    bool m_auto = true; // periodic update allowed (off in the background)
     QVariantMap toMap(int index) const;
     QList<CalendarEvent> m_events;   // all calendars, sorted by start
     QList<int> m_eventSource;        // index into m_sources per event

@@ -13,13 +13,17 @@ Rectangle {
         id: tick
         // first fire on the next full minute, then every minute
         interval: 60000 - (Date.now() % 60000) + 200
-        running: true; repeat: true
+        running: launcher.inFront; repeat: true // stopped behind other apps (battery)
         onTriggered: { w.now = new Date(); interval = 60000 - (Date.now() % 60000) + 200 }
     }
-    // after the home screen comes back, show the right time at once
+    // after the home screen comes back, show the right time at once and tick on the full minute
     Connections {
-        target: Qt.application
-        function onStateChanged() { if (Qt.application.state === Qt.ApplicationActive) w.now = new Date() }
+        target: launcher
+        function onInFrontChanged() {
+            if (!launcher.inFront) return
+            w.now = new Date()
+            tick.interval = 60000 - (Date.now() % 60000) + 200
+        }
     }
 
     // ---- digital ----

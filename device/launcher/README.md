@@ -38,7 +38,7 @@ If the dock is still covered by the status bar, set `"bottom_inset"` (pixels) in
 - Icons: copy PNG or BMP files to `system/inkpad-launcher/icons/` over USB, then pick one in the app menu. `<name>_pressed.png`/`.bmp` (or `-pressed`, `_f`) next to `<name>.png`/`.bmp` is shown while the tile is pressed. Stock apps use the system theme's icons unless you set one. Saved under `icons` in the config.
 - All apps has category tabs. Defaults: Reading, Productivity, Media, Games, System; apps in none are under Other. New categories can be typed in the category menu. Saved under `categories` in the config.
 - The home page is a grid set by `home` in the config (see `config/inkpad-launcher.json.example`).
-- `launcher.log` is recreated within a second if it is deleted.
+- `launcher.log` is recreated when the home screen comes back if it was deleted, and starts afresh above 512 KB.
 
 ## M6.1: weather sub-views and a column style
 
@@ -142,6 +142,19 @@ Screenshot on a PC, with a copy of the device folders under `<root>`:
 ```sh
 LAUNCHER_ROOT=<root> QT_QPA_PLATFORM=offscreen LAUNCHER_SCREENSHOT=home.png ./build/host/inkpad-launcher
 ```
+
+## M6.3: less battery use in the background
+
+- The diagnostics from M1 are off by default: the checks every second (task in front,
+  copy of monitor's log and the kernel log to `monitor.tlog` / `launcher.log`), the
+  InkView event lines (`qt.qpa`) and, with the `disable` file, `stock-diag.log`. To get
+  them back for fault finding, set `"debug_log": true` in the config and restart the
+  launcher (menu > Restart launcher); set it to `false` afterwards. An old
+  `monitor.tlog` can be deleted.
+- The normal `launcher.log` (starts, launches, errors) stays on.
+- The widgets' minute clocks stop while another app is in front and are put right when
+  home comes back. If the launcher starts behind another app, its periodic updates stay
+  off until home is in front.
 
 ## M6.2: apps open in front, task switcher gesture
 

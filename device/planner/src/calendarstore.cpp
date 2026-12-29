@@ -47,7 +47,8 @@ void CalendarStore::readConfig()
 
     const int minutes = qMax(5, cfg.value(QStringLiteral("proton/refresh_minutes"), 30).toInt());
     m_timer.setInterval(minutes * 60 * 1000);
-    m_timer.start();
+    if (m_auto)
+        m_timer.start();
 
     bool anyCache = false;
     for (Source &s : m_sources) {

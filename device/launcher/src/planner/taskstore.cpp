@@ -221,7 +221,8 @@ void TaskStore::readConfig()
     const int minutes = qMax(5, cfg.value(QStringLiteral("caldav/refresh_minutes"), 15).toInt());
 
     m_timer.setInterval(minutes * 60 * 1000);
-    m_timer.start();
+    if (m_auto)
+        m_timer.start();
 }
 
 void TaskStore::setStatus(const QString &s)

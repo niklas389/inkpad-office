@@ -102,6 +102,15 @@ int main(int argc, char **argv)
         const QString after = sh("curl -s -o /dev/null -w '%{http_code}' " + base + listId.section('/', -2, -2) + "/"
                                  + id.section('/', -1));
         check(after == "404", "deleted on the server");
+
+        // In the background (planner left with the home gesture): the periodic sync is
+        // off, but a change made just before leaving is still sent.
+        check(!s.syncDue(), "nothing due right after a sync");
+        s.add(listId, "Added before leaving", QDate());
+        check(s.syncDue(), "unsent change makes a sync due");
+        s.setAutoSync(false);
+        waitSync(s);
+        check(s.pendingCount() == 0, "background: last change still sent");
     }
     {
         // Offline: unreachable server -> changes stay queued and survive a restart.
