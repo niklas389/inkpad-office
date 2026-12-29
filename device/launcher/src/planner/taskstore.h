@@ -64,7 +64,13 @@ public:
     // other program changed it (call before showing or changing tasks), and let the
     // launcher switch the periodic sync off while another app is in front.
     Q_INVOKABLE void reloadIfChanged();
-    void setAutoSync(bool on) { on ? m_timer.start() : m_timer.stop(); }
+    void setAutoSync(bool on) { m_auto = on; on ? m_timer.start() : m_timer.stop(); }
+    // Older than the update interval, or changes are waiting to be sent.
+    bool syncDue() const
+    {
+        return configured() && (pendingCount() > 0 || !m_lastSync.isValid()
+                                || m_lastSync.addMSecs(m_timer.interval()) <= QDateTime::currentDateTime());
+    }
 
 signals:
     void changed();
@@ -114,6 +120,7 @@ private:
     QString m_user, m_password;
     QNetworkAccessManager m_net;
     QTimer m_timer;
+    bool m_auto = true; // periodic sync allowed (off in the background)
     QList<TaskList> m_lists;
     QList<Task> m_tasks;
     QString m_status;

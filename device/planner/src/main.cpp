@@ -183,11 +183,22 @@ int main(int argc, char *argv[])
         QTimer::singleShot(0, &tasks, &TaskStore::sync);
     }
 
-    // The launcher shares the caches: reread them when the planner comes to the front.
+    // Battery: no periodic updates while another app is in front (the home gesture leaves
+    // the planner running). Back in front: reread the caches, which the launcher shares,
+    // and update only what is older than its interval. A change made just before leaving
+    // is still sent (TaskStore's own 1.5 s timer).
     QObject::connect(&app, &QGuiApplication::applicationStateChanged, [&](Qt::ApplicationState st) {
-        if (st == Qt::ApplicationActive) {
+        const bool active = st == Qt::ApplicationActive;
+        qInfo() << (active ? "in front: updates on" : "in background: updates off");
+        calendar.setAutoRefresh(active);
+        tasks.setAutoSync(active);
+        if (active) {
             tasks.reloadIfChanged();
             calendar.reloadIfChanged();
+            if (tasks.syncDue())
+                tasks.sync();
+            if (calendar.refreshDue())
+                calendar.refresh();
         }
     });
 

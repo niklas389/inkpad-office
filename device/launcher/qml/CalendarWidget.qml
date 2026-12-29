@@ -9,7 +9,8 @@ Rectangle {
     clip: true
 
     property date now: new Date()
-    Timer { interval: 60000; running: true; repeat: true; onTriggered: w.now = new Date() }
+    // stopped behind other apps (battery); fires at once when home comes back
+    Timer { interval: 60000; running: launcher.inFront; repeat: true; triggeredOnStart: true; onTriggered: w.now = new Date() }
 
     readonly property int days: launcher.calendarDays
     readonly property var sections: {

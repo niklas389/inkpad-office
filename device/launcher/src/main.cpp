@@ -14,6 +14,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLoggingCategory>
 #include <QMutex>
 #include <QQmlApplicationEngine>
@@ -59,6 +61,29 @@ static void logHandler(QtMsgType type, const QMessageLogContext &ctx, const QStr
         (QDateTime::currentDateTime().toString(Qt::ISODateWithMs) + ' ' + msg + '\n').toUtf8();
     ssize_t r = write(STDERR_FILENO, line.constData(), line.size());
     (void)r;
+}
+
+// Appends stdout and stderr to the log file; starts it afresh above 512 KB. Called at
+// start and when home comes back, so a deleted log returns and a long run stays small.
+static void openLog(const QString &path)
+{
+    const bool truncate = QFileInfo(path).size() > 512 * 1024;
+    const int fd = open(path.toLocal8Bit().constData(),
+                        O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | (truncate ? O_TRUNC : 0), 0644);
+    if (fd < 0)
+        return;
+    dup2(fd, STDOUT_FILENO);
+    dup2(fd, STDERR_FILENO);
+    close(fd);
+}
+
+// "debug_log": true in the launcher config. Read before QGuiApplication exists, so
+// a change needs "Restart launcher".
+static bool debugLogEnabled(const QString &configFile)
+{
+    QFile f(configFile);
+    return f.open(QIODevice::ReadOnly)
+        && QJsonDocument::fromJson(f.readAll()).object().value(QLatin1String("debug_log")).toBool();
 }
 
 // Log fatal signals before dying (async-signal-safe: write only), then re-raise.
@@ -176,25 +201,23 @@ int main(int argc, char *argv[])
     QDir().mkpath(dataDir);
 
     const QString logPath = dataDir + QStringLiteral("/launcher.log");
-    const bool truncate = QFileInfo(logPath).size() > 512 * 1024;
-    const int fd = open(logPath.toLocal8Bit().constData(),
-                        O_WRONLY | O_CREAT | (truncate ? O_TRUNC : O_APPEND), 0644);
-    if (fd >= 0) {
-        dup2(fd, STDOUT_FILENO);
-        dup2(fd, STDERR_FILENO);
-        close(fd);
-    }
+    openLog(logPath);
     qInstallMessageHandler(logHandler);
+    // Diagnostics (InkView events, task in front, monitor and kernel log) wake the
+    // processor every second and write to the flash: off unless asked for.
+    const QString configFile = QStringLiteral("/mnt/ext1/system/config/inkpad-launcher.json");
+    const bool debugLog = debugLogEnabled(root + configFile);
 
     QStringList args;
     for (int i = 1; i < argc; ++i)
         args << QString::fromLocal8Bit(argv[i]);
     qInfo() << "---- launcher start, pid" << getpid() << "ppid" << getppid() << "uid" << getuid()
-            << "args" << args;   // monitor passes -i at boot; unknown arguments are ignored
+            << "args" << args << "debug_log" << debugLog;   // monitor passes -i at boot; unknown arguments are ignored
 
     if (QFileInfo::exists(dataDir + QStringLiteral("/disable"))) {
         // M1.6: log the stock home's kernel messages and processes for comparison.
-        diagForkLogger((dataDir + QStringLiteral("/stock-diag.log")).toLocal8Bit().constData(), 180);
+        if (debugLog)
+            diagForkLogger((dataDir + QStringLiteral("/stock-diag.log")).toLocal8Bit().constData(), 180);
         execStock(argv, "disable file present");
     }
     const QString startsFile = dataDir + QStringLiteral("/starts");
@@ -206,7 +229,7 @@ int main(int argc, char *argv[])
     qputenv("QSG_RENDER_LOOP", "threaded");
     // Log the InkView events the platform plugin receives ("Handle event type N"),
     // to see what the home gesture sends. Diagnostic for M1.
-    if (!qEnvironmentVariableIsSet("QT_LOGGING_RULES"))
+    if (debugLog && !qEnvironmentVariableIsSet("QT_LOGGING_RULES"))
         qputenv("QT_LOGGING_RULES", "qt.qpa.*=true");
     QCoreApplication::setSetuidAllowed(true);
     QCoreApplication::addLibraryPath(QStringLiteral("/ebrmain/plugins"));
@@ -220,74 +243,67 @@ int main(int argc, char *argv[])
     g_platformHandler = qInstallMessageHandler(logHandler);
     // The environment variable did not take effect on the device (M1.1); set the rules
     // directly so the plugin's "Handle event type N" lines reach the log.
-    QLoggingCategory::setFilterRules(QStringLiteral("qt.qpa.*=true"));
+    if (debugLog)
+        QLoggingCategory::setFilterRules(QStringLiteral("qt.qpa.*=true"));
     qInfo() << "platform" << QGuiApplication::platformName();
 
 #ifdef INKPAD_DEVICE
-    // Diagnostic (M1.2): log every change of the task in front, to see whether monitor
-    // switches to the launcher's task on the home gesture.
-    auto *taskPoll = new QTimer(&app);
-    QObject::connect(taskPoll, &QTimer::timeout, [] {
-        static int last = -2;
-        int active = -1, sub = -1;
-        GetActiveTask(&active, &sub);
-        if (active != last) {
-            qInfo() << "active task" << active << "own task" << GetCurrentTask();
-            last = active;
-        }
-    });
-    taskPoll->start(1000);
+    if (debugLog) {
+        // Diagnostic (M1.2): log every change of the task in front, to see whether monitor
+        // switches to the launcher's task on the home gesture.
+        auto *taskPoll = new QTimer(&app);
+        QObject::connect(taskPoll, &QTimer::timeout, [] {
+            static int last = -2;
+            int active = -1, sub = -1;
+            GetActiveTask(&active, &sub);
+            if (active != last) {
+                qInfo() << "active task" << active << "own task" << GetCurrentTask();
+                last = active;
+            }
+        });
+        taskPoll->start(1000);
 
-    // Diagnostic (M1.4, kept in M1.5): mirror monitor's own log (/tmp/monitor.tlog: task switches,
-    // "Task N initialized", cleanups) and its kernel log lines ("set_active_task_internal")
-    // into the launcher's folder, to see where the home gesture stops.
-    const QString tlogCopy = dataDir + QStringLiteral("/monitor.tlog");
-    if (QFileInfo(tlogCopy).size() > 1024 * 1024)
-        QFile::remove(tlogCopy);
-    const int kmsg = open("/dev/kmsg", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-    if (kmsg < 0)
-        qInfo() << "kmsg: cannot open:" << strerror(errno);
-    // M1.6: read the whole ring buffer (from boot), not only new records.
-    auto *mirror = new QTimer(&app);
-    QObject::connect(mirror, &QTimer::timeout, [tlogCopy, kmsg, logPath] {
-        // Recreate the log if it was deleted while the launcher runs.
-        if (!QFileInfo::exists(logPath)) {
-            const int lfd = open(logPath.toLocal8Bit().constData(), O_WRONLY | O_CREAT | O_APPEND, 0644);
-            if (lfd >= 0) {
-                dup2(lfd, STDOUT_FILENO);
-                dup2(lfd, STDERR_FILENO);
-                close(lfd);
-                qInfo() << "---- log recreated";
+        // Diagnostic (M1.4, kept in M1.5): mirror monitor's own log (/tmp/monitor.tlog: task switches,
+        // "Task N initialized", cleanups) and its kernel log lines ("set_active_task_internal")
+        // into the launcher's folder, to see where the home gesture stops.
+        const QString tlogCopy = dataDir + QStringLiteral("/monitor.tlog");
+        if (QFileInfo(tlogCopy).size() > 1024 * 1024)
+            QFile::remove(tlogCopy);
+        const int kmsg = open("/dev/kmsg", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (kmsg < 0)
+            qInfo() << "kmsg: cannot open:" << strerror(errno);
+        // M1.6: read the whole ring buffer (from boot), not only new records.
+        auto *mirror = new QTimer(&app);
+        QObject::connect(mirror, &QTimer::timeout, [tlogCopy, kmsg] {
+            static qint64 offset = -1;
+            QFile src(QStringLiteral("/tmp/monitor.tlog"));
+            if (src.open(QIODevice::ReadOnly)) {
+                if (offset < 0 || offset > src.size()) {
+                    // First run: copy the last 64 KB so boot and the launcher's start are included.
+                    offset = qMax<qint64>(0, src.size() - 64 * 1024);
+                }
+                if (src.size() > offset && src.seek(offset)) {
+                    const QByteArray chunk = src.readAll();
+                    offset += chunk.size();
+                    QFile dst(tlogCopy);
+                    if (dst.open(QIODevice::Append))
+                        dst.write(chunk);
+                }
+            } else if (offset == -1) {
+                qInfo() << "monitor.tlog: cannot open:" << src.errorString();
+                offset = -2;
             }
-        }
-        static qint64 offset = -1;
-        QFile src(QStringLiteral("/tmp/monitor.tlog"));
-        if (src.open(QIODevice::ReadOnly)) {
-            if (offset < 0 || offset > src.size()) {
-                // First run: copy the last 64 KB so boot and the launcher's start are included.
-                offset = qMax<qint64>(0, src.size() - 64 * 1024);
-            }
-            if (src.size() > offset && src.seek(offset)) {
-                const QByteArray chunk = src.readAll();
-                offset += chunk.size();
-                QFile dst(tlogCopy);
-                if (dst.open(QIODevice::Append))
-                    dst.write(chunk);
-            }
-        } else if (offset == -1) {
-            qInfo() << "monitor.tlog: cannot open:" << src.errorString();
-            offset = -2;
-        }
-        if (kmsg >= 0 && diagDrainKmsg(kmsg, stderr) > 0)
-            diagProcs(stderr, "after home gesture");
-        static int ticks = 0;
-        if (++ticks == 3 || ticks == 15 || ticks == 60)
-            diagProcs(stderr, "launcher home");
-    });
-    mirror->start(1000);
+            if (kmsg >= 0 && diagDrainKmsg(kmsg, stderr) > 0)
+                diagProcs(stderr, "after home gesture");
+            static int ticks = 0;
+            if (++ticks == 3 || ticks == 15 || ticks == 60)
+                diagProcs(stderr, "launcher home");
+        });
+        mirror->start(1000);
+    }
 #endif
 
-    Launcher launcher(QStringLiteral("/mnt/ext1/system/config/inkpad-launcher.json"), root);
+    Launcher launcher(configFile, root);
 
     QQmlApplicationEngine engine;
     engine.addImportPath(QStringLiteral("/ebrmain/qml"));
@@ -344,14 +360,32 @@ int main(int argc, char *argv[])
         QCoreApplication::exit(0);
     });
 
+    // Periodic network updates and widget clocks only while the home screen is in front.
+    auto setInFront = [&launcher](bool on) {
+        calendarStore->setAutoRefresh(on);
+        taskStore->setAutoSync(on);
+        weather->setAutoRefresh(on);
+        launcher.setInFront(on);
+    };
+#ifdef INKPAD_DEVICE
+    // Started behind another app: no state change arrives, so stop the timers here. Coming
+    // to the front later is a state change and starts them.
+    QTimer::singleShot(10000, &app, [setInFront] {
+        int active = -1, sub = -1;
+        GetActiveTask(&active, &sub);
+        if (QGuiApplication::applicationState() != Qt::ApplicationActive && active != GetCurrentTask()) {
+            qInfo() << "started in the background";
+            setInFront(false);
+        }
+    });
+#endif
     QObject::connect(&app, &QGuiApplication::applicationStateChanged, &launcher,
-                     [&launcher, plannerDir](Qt::ApplicationState s) {
-                         qInfo() << "application state" << int(s);
+                     [&launcher, plannerDir, logPath, setInFront](Qt::ApplicationState s) {
                          const bool active = s == Qt::ApplicationActive;
-                         // Periodic network updates only while the home screen is in front.
-                         calendarStore->setAutoRefresh(active);
-                         taskStore->setAutoSync(active);
-                         weather->setAutoRefresh(active);
+                         if (active)
+                             openLog(logPath);
+                         qInfo() << "application state" << int(s);
+                         setInFront(active);
                          if (active) {
                              launcher.reload();
                              launcher.refreshReading();

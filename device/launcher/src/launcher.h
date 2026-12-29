@@ -41,6 +41,8 @@ class Launcher : public QObject
     // M4: notebooks of InkPad Notes, most recently changed first:
     // {title, path, folder, modified (ms), pages, thumb (file URL or "")}.
     Q_PROPERTY(QVariantList notebooks READ notebooks NOTIFY notebooksChanged)
+    // False while another app is in front; the widgets' clocks stop then.
+    Q_PROPERTY(bool inFront READ inFront NOTIFY inFrontChanged)
 
 public:
     explicit Launcher(QString configPath, QString root, QObject *parent = nullptr);
@@ -67,6 +69,15 @@ public:
     QString iconDir() const { return QStringLiteral("/mnt/ext1/system/inkpad-launcher/icons"); }
     // Icon image for the image provider ("normal" or "pressed"); null if none.
     QImage icon(const QString &id, bool pressed);        // app started at boot, empty = none
+
+    bool inFront() const { return m_inFront; }
+    void setInFront(bool on)
+    {
+        if (on != m_inFront) {
+            m_inFront = on;
+            emit inFrontChanged();
+        }
+    }
 
     Q_INVOKABLE void reload();               // config and app list
     Q_INVOKABLE void refreshReading();       // KOReader last book
@@ -105,6 +116,7 @@ signals:
     void statusChanged();
     void restartRequested();
     void notebooksChanged();
+    void inFrontChanged();
 
 private:
     QVariantMap appEntry(const QString &id) const;
@@ -120,6 +132,7 @@ private:
     QVariantList m_dock, m_grid, m_allApps;
     int m_columns = 4;
     bool m_showReading = true;
+    bool m_inFront = true;
     int m_calendarDays = 1;
     QVariantMap m_widgetOptions;
     int m_bottomInset = -1;
