@@ -13,6 +13,14 @@ InkGeometry stroke_geometry(const Stroke &s) {
     const uint8_t ink = s.gray;
     auto radius = [&](const Sample &m, float dir_x, float dir_y) {
         float p = clampf(m.pressure, 0, 1);
+        if (s.wide_pressure && (s.tool == Tool::Ballpoint || s.tool == Tool::Calligraphy)) {
+            // as FineNotes draws it (its src/ink/freehand.ts: radiusAt, nibFactor)
+            float r = hw * (0.4f + 1.2f * p);
+            float len = std::hypot(dir_x, dir_y);
+            if (s.tool == Tool::Ballpoint || len <= 0) return r;
+            float a = s.nib_deg * 0.017453293f;
+            return r * (0.18f + 0.82f * std::fabs(dir_y * std::cos(a) - dir_x * std::sin(a)) / len);
+        }
         switch (s.tool) {
         case Tool::Ballpoint: return hw * (0.75f + 0.25f * p);
         case Tool::Fineliner:

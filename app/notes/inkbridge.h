@@ -29,6 +29,10 @@ void draw_segment(int x0, int y0, int x1, int y1, int width);
 void draw_white_box(int x, int y, int w, int h);  // erase feedback
 void flush();
 void full_update();
+// Whether the app is in use, from what InkView shares between all apps.
+struct Use { bool front = true, locked = false, online = true; };
+Use use();
+void connect_wifi();  // as if chosen in the system's menu; returns at once
 int panel_height();
 void start_app(const QString &path, const QStringList &args, const QString &title);  // InkView NewTask                 // PocketBook status bar height at the bottom (0 off-device)                 // full refresh of the panel (clears ghosting)
 // Direct access to the InkView screen buffer (8-bit grey), for fast updates

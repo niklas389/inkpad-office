@@ -33,6 +33,20 @@ Log: `inkpad-office/notes.log`.
 - House button (top left of the library's top level only, theme icon `home`): saves and quits, so the system shows the home screen. (`state/last_notebook` in notes.ini is reopened at start if set; the button now always clears it.)
 - Crash reports: on a fatal signal, `notes.log` gets the fault address, PC, LR and code pointers from the stack as `module+offset` (the binary exports its symbols for this).
 
+## Obsidian vault: FineNotes notebooks, ordinary notes, LiveSync
+
+"Obsidian vault" on the library's top level opens `Vault/` on the device storage (`INKNOTES_VAULT`).
+
+- **FineNotes notebooks** (FineNotes 3 layout, "device pages") open in the normal editor. `finenotes/engine.ts` wraps FineNotes' own model code (v3.2.0, bundled into `finenotes/finenotes.js` by `finenotes/build.sh <FineNotes folder>`), run by QuickJS-ng (`quickjs/`, see its README for why not Qt's engine) on a thread of its own (`fnengine.cpp`). The InkPad is one more FineNotes device: it only ever writes `<page>.<device>.md` and `_meta.<device>.md`; FineNotes merges them. The device id is in `inkpad-office/finenotes.ini`, never in the vault.
+- What the app cannot edit (pictures, text boxes, sticky notes, tables, graphs, equations, tape, PDF pages) is drawn under the ink and left as it is (`vaultnotebook.cpp`). Graphs and equations show as labelled boxes. Notebooks in an older format, newer than this FineNotes, still syncing, or set read-only open view only, with the reason in the tool bar.
+- Other devices' changes are looked for every 4 s while the pen rests. If the notebook took more than 1.5 s to read, a message asks for a tap on refresh instead. A reload empties the undo history.
+- **Ordinary notes** are shown page by page, view only (`markdownview.cpp`): links, pictures from the vault, tables, callouts, highlights. Math stays as text; web links do nothing.
+- **Links in FineNotes notebooks** follow a finger's tap (the pen only on view-only pages, where it cannot write): linked ink, links in text boxes, links in PDF pages. `#page=3`, `#Page 3`, links to a spot and named regions lead to their page (`pageOf` in `finenotes/engine.ts`); "Back" returns. A tap within 1.5 s of the pen counts as the hand. Links cannot be made here.
+- **LiveSync**: `livesync/livesync.sh` runs Self-hosted LiveSync's command line client (Node, armhf) only while the app is in use and Wi-Fi is connected: in front (`IsTaskActive`), not locked, touched within 2 minutes. Any open connection would keep Wi-Fi on, and Wi-Fi keeps the InkPad awake. The app writes its wish to `want` (`run`, `send`, `stop`). `send` follows when something was written and not yet surely sent (file `unsent`): the client keeps running until it has been connected for 12 s, 45 s at most, then the script ends as well. Anything not sent is found by the client's scan at its next start. A first copy goes on without touches or when locked, but stops when another app is in front, and then starts over. The app never switches Wi-Fi on by itself; the sync page and vault notebooks have a button for it. If the system says "not in front" or "locked" while the app is being touched, only the time since the last touch counts from then on. If there are more files than the system can watch, the client looks every 10 s instead (file `polling`). It lives in `applications/inkpad-livesync/` (script, `node`, `client/dist`, `client/node_modules`). State, settings and log: `inkpad-office/livesync/`. Set-up reads `inkpad-office/livesync-setup.txt` (setup URI, passphrase) once and deletes it; the first copy only goes into an empty vault folder.
+- Tests: `INKNOTES_FAKEUSE=<file>` with the words `front`, `locked`, `online` stands in for the system, `INKNOTES_SYNC_IDLE_S` shortens the 2 minutes; `INKNOTES_VAULTTEST=<notebook>` with `INKNOTES_STEPS=draw,erase,...` edits a notebook as a person would; `INKNOTES_TOUR=<prefix>` takes screenshots of the vault's screens and, if a setup file is there, sets LiveSync up.
+
+Licence: `finenotes/` contains FineNotes code (GPL-3.0-or-later), so the app as a whole may only be passed on under the GPL.
+
 ## Build
 
 ```sh

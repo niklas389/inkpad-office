@@ -71,6 +71,15 @@ struct Stroke {
     int64_t created_ms = 0;  // wall clock, for merge and sync
     std::vector<Sample> samples;
 
+    // For notebooks another program owns (FineNotes in an Obsidian vault);
+    // not stored by inkcore. `src` names the stroke this one was made from
+    // (0: none) and is kept by copies, so that the app can carry over what
+    // inkcore does not know about it; `cut` marks what an eraser left of it.
+    uint32_t src = 0;
+    bool cut = false;
+    bool wide_pressure = false;  // FineNotes' pressure law: 0.4x to 1.6x the width
+    float nib_deg = 45;          // Calligraphy: angle of the nib
+
     RectF bounds() const;  // includes stroke width
 };
 using StrokePtr = std::shared_ptr<const Stroke>;  // immutable once committed
@@ -105,6 +114,9 @@ struct Page {
     std::string bg_file;
     int bg_page = -1;
     std::vector<Link> links;
+    // Paper of a page another program owns, as that program describes it
+    // (the app draws it), and the page this one was copied from.
+    std::string paper, copied_from;
 };
 
 struct Notebook {

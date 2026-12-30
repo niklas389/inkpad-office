@@ -76,14 +76,14 @@ Rectangle {
             spacing: 8
             Text { anchors.verticalCenter: parent.verticalCenter; text: "Page " + (ov.selected + 1) + ":"; font.pixelSize: 26; width: 130 }
             Btn { text: "Open"; onClicked: { notes.goToPage(ov.selected); ov.closed() } }
-            Btn { text: "Move left"; enabledLook: ov.selected > 0; onClicked: { notes.movePage(ov.selected, ov.selected - 1); ov.selected-- } }
-            Btn { text: "Move right"; enabledLook: ov.selected + 1 < notes.pageCount; onClicked: { notes.movePage(ov.selected, ov.selected + 1); ov.selected++ } }
-            Btn { text: "Duplicate"; onClicked: notes.duplicatePageAt(ov.selected) }
-            Btn { text: "New page after"; onClicked: { notes.insertPageAfter(ov.selected); ov.selected++ } }
+            Btn { text: "Move left"; enabledLook: ov.selected > 0 && notes.canEditPages; onClicked: { notes.movePage(ov.selected, ov.selected - 1); ov.selected-- } }
+            Btn { text: "Move right"; enabledLook: ov.selected + 1 < notes.pageCount && notes.canEditPages; onClicked: { notes.movePage(ov.selected, ov.selected + 1); ov.selected++ } }
+            Btn { text: "Duplicate"; enabledLook: notes.canEditPages; onClicked: notes.duplicatePageAt(ov.selected) }
+            Btn { text: "New page after"; enabledLook: notes.canEditPages; onClicked: { notes.insertPageAfter(ov.selected); ov.selected++ } }
             Btn {
                 text: ov.confirmDelete ? "Really delete?" : "Delete"
                 active: ov.confirmDelete
-                enabledLook: notes.pageCount > 1
+                enabledLook: notes.pageCount > 1 && notes.canEditPages
                 onClicked: {
                     if (!ov.confirmDelete) { ov.confirmDelete = true; return }
                     ov.confirmDelete = false

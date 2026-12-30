@@ -2,6 +2,9 @@
 
 #include <QPdfDocument>
 #include <QPdfDocumentRenderOptions>
+#include <QPdfLink>
+#include <QPdfLinkModel>
+#include <QUrl>
 #include <QtDebug>
 
 PdfPages::PdfPages() = default;
@@ -24,6 +27,21 @@ QPdfDocument *PdfPages::doc(const QString &file) {
 int PdfPages::pageCount(const QString &file) { return doc(file)->pageCount(); }
 
 QSizeF PdfPages::pageSize(const QString &file, int page) { return doc(file)->pagePointSize(page); }
+
+PdfPages::Link PdfPages::linkAt(const QString &file, int page, QPointF at) {
+    QPdfDocument *d = doc(file);
+    if (page < 0 || page >= d->pageCount()) return {};
+    QPdfLinkModel m;
+    m.setDocument(d);
+    m.setPage(page);
+    // a finger is not exact: the point itself first, then around it
+    for (const QPointF &o : {QPointF(0, 0), QPointF(0, -5), QPointF(0, 5), QPointF(-5, 0), QPointF(5, 0)}) {
+        const QPdfLink l = m.linkAt(at + o);
+        if (l.url().isValid() && !l.url().isEmpty()) return {-1, l.url().toString()};
+        if (l.isValid() && l.page() >= 0) return {l.page(), QString()};
+    }
+    return {};
+}
 
 QImage PdfPages::render(const QString &file, int page, QSize scaledSize, QRect clip) {
     QPdfDocument *d = doc(file);

@@ -13,13 +13,13 @@ Item {
         Row {
             anchors { left: parent.left; leftMargin: 16; verticalCenter: parent.verticalCenter }
             spacing: 12
-            Btn { icon: "home"; visible: notes.currentFolder === ""; onClicked: notes.goHome() }
-            Btn { icon: "prev"; visible: notes.currentFolder !== ""; onClicked: notes.upFolder() }
+            Btn { icon: "home"; visible: notes.currentFolder === "" && !notes.inVault; onClicked: notes.goHome() }
+            Btn { icon: "prev"; visible: notes.currentFolder !== "" || notes.inVault; onClicked: notes.upFolder() }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
                 width: 440
                 elide: Text.ElideLeft
-                text: notes.currentFolder === "" ? "Notebooks" : notes.currentFolder.split("/").join("  ›  ")
+                text: notes.currentFolder === "" ? (notes.inVault ? "Obsidian vault" : "Notebooks") : notes.currentFolder.split("/").join("  ›  ")
                 font.pixelSize: 38
                 font.bold: true
             }
@@ -33,14 +33,48 @@ Item {
                 onClicked: nameDlg.ask("notebook", "", "New notebook",
                                        "Notes " + Qt.formatDateTime(new Date(), "yyyy-MM-dd"))
             }
-            Btn { objectName: "importPdf"; text: "Import PDF"; onClicked: pdfDlg.open() }
+            Btn { text: "Sync"; visible: notes.inVault; onClicked: syncDlg.visible = true }
+            Btn { objectName: "importPdf"; text: "Import PDF"; visible: !notes.inVault; onClicked: pdfDlg.open() }
         }
         Rectangle { anchors { left: parent.left; right: parent.right; bottom: parent.bottom } height: 2; color: "black" }
     }
 
+    // the way into the vault, on the top level only
+    Rectangle {
+        id: vaultRow
+        visible: !notes.inVault && notes.currentFolder === ""
+        anchors { left: parent.left; right: parent.right; top: header.bottom; margins: 20 }
+        height: 110
+        border.width: 2
+        border.color: "black"
+        radius: 6
+        color: "#eeeeee"
+        Image {
+            id: vaultIcon
+            anchors { left: parent.left; leftMargin: 16; verticalCenter: parent.verticalCenter }
+            source: "image://theme/folder"
+            sourceSize: Qt.size(64, 64)
+        }
+        Column {
+            anchors { left: vaultIcon.right; leftMargin: 16; verticalCenter: parent.verticalCenter }
+            spacing: 6
+            Text { text: "Obsidian vault"; font.pixelSize: 32 }
+            Text { text: "LiveSync: " + sync.state; font.pixelSize: 22; color: "#444444" }
+        }
+        MouseArea {
+            anchors.fill: parent
+            onClicked: { notes.openVault(); if (!notes.inVault) syncDlg.visible = true }
+        }
+        Btn {
+            anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
+            text: "Sync"
+            onClicked: syncDlg.visible = true
+        }
+    }
+
     ListView {
         id: list
-        anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: footer.top; margins: 20 }
+        anchors { left: parent.left; right: parent.right; top: vaultRow.visible ? vaultRow.bottom : header.bottom; bottom: footer.top; margins: 20 }
         clip: true
         spacing: 12
         boundsBehavior: Flickable.StopAtBounds
@@ -49,6 +83,7 @@ Item {
             id: row
             required property var modelData
             readonly property bool isFolder: modelData.kind === "folder"
+            readonly property bool isNote: modelData.kind === "note"
             width: list.width
             height: 120
             border.width: 2
@@ -57,25 +92,28 @@ Item {
             Image {
                 id: kindIcon
                 anchors { left: parent.left; leftMargin: 16; verticalCenter: parent.verticalCenter }
-                source: "image://theme/" + (row.isFolder ? "folder" : "notebook")
+                source: "image://theme/" + (row.isFolder ? "folder" : row.isNote ? "note" : "notebook")
                 sourceSize: Qt.size(64, 64)
             }
             Column {
-                anchors { left: kindIcon.right; leftMargin: 16; verticalCenter: parent.verticalCenter; right: actions.left; rightMargin: 12 }
+                anchors { left: kindIcon.right; leftMargin: 16; verticalCenter: parent.verticalCenter; right: actions.visible ? actions.left : parent.right; rightMargin: 12 }
                 spacing: 6
                 Text { text: row.modelData.title; font.pixelSize: 32; elide: Text.ElideRight; width: parent.width }
                 Text {
                     font.pixelSize: 22; color: "#444444"
                     text: row.isFolder ? (row.modelData.count === 1 ? "1 item" : row.modelData.count + " items")
+                        : notes.inVault ? row.modelData.about
                                        : row.modelData.pages + (row.modelData.pages === 1 ? " page" : " pages") + "  ·  " + row.modelData.modified
                 }
             }
             MouseArea {
                 anchors.fill: parent
-                onClicked: row.isFolder ? notes.openFolder(row.modelData.folder) : notes.openNotebook(row.modelData.folder)
+                onClicked: row.isFolder ? notes.openFolder(row.modelData.folder)
+                         : row.isNote ? notes.openDocument(row.modelData.folder) : notes.openSoon(row.modelData.folder)
             }
             Row {
                 id: actions
+                visible: !notes.inVault  // files of the vault are arranged in Obsidian
                 anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
                 spacing: 10
                 Btn { text: "Rename"; onClicked: nameDlg.ask("rename", row.modelData.folder, "Rename", row.modelData.title) }
@@ -115,7 +153,7 @@ Item {
         height: 60
         Text {
             anchors { left: parent.left; leftMargin: 30; verticalCenter: parent.verticalCenter }
-            text: notes.status !== "" ? notes.status : "Stored in " + notes.rootDir
+            text: notes.status !== "" ? notes.status : notes.inVault ? "LiveSync: " + sync.state : "Stored in " + notes.rootDir
             font.pixelSize: 22
             color: "#444444"
         }
@@ -134,4 +172,10 @@ Item {
     }
     MoveDialog { id: moveDlg }
     PdfDialog { id: pdfDlg }
+    SyncDialog {
+        id: syncDlg
+        objectName: "syncDialog"
+        anchors { left: parent.left; right: parent.right; top: parent.top; bottom: parent.bottom }
+        visible: false
+    }
 }

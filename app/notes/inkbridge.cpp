@@ -1,5 +1,6 @@
 #include "inkbridge.h"
 
+#include <QFile>
 #include <QGuiApplication>
 #include <QtDebug>
 #include <QVector>
@@ -21,6 +22,10 @@ int ScreenWidth(void);
 struct icanvas_s { int width, height, scanline, depth, clipx1, clipx2, clipy1, clipy2; unsigned char *addr; };
 struct icanvas_s *GetCanvas(void);
 int ScreenHeight(void);
+int IsTaskActive(void);
+int get_keylock(void);
+int QueryNetwork(void);
+int NetConnectAsync(const char *name);
 }
 
 namespace inkbridge {
@@ -170,6 +175,30 @@ int panel_height() {
     int used = h > 0 && h < 400 ? h : 136;
     qInfo("inkbridge: PanelHeight() = %d, bottom inset %d", h, used);
     return used;
+}
+
+Use use() {
+    Use u;
+    if (available()) {
+        u.front = IsTaskActive() != 0;
+        u.locked = get_keylock() != 0;
+        u.online = (QueryNetwork() & 0xf00) != 0;  // NET_CONNECTED
+        if (!u.online) {  // the kernel knows too: is there a way out?
+            QFile f(QStringLiteral("/proc/net/route"));
+            const QList<QByteArray> lines = f.open(QIODevice::ReadOnly) ? f.readAll().split('\n') : QList<QByteArray>();
+            for (qsizetype i = 1; i < lines.size(); i++) u.online |= lines[i].split('\t').value(1) == "00000000";
+        }
+    } else if (qEnvironmentVariableIsSet("INKNOTES_FAKEUSE")) {
+        // tests: a file with any of the words "front", "locked", "online"
+        QFile f(qEnvironmentVariable("INKNOTES_FAKEUSE"));
+        const QByteArray w = f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+        u = {w.contains("front"), w.contains("locked"), w.contains("online")};
+    }
+    return u;
+}
+
+void connect_wifi() {
+    if (available()) qInfo() << "Wi-Fi asked for:" << NetConnectAsync(nullptr);  // on a thread of its own
 }
 
 void full_update() {

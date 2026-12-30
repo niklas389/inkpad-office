@@ -1,6 +1,8 @@
 <RCC>
   <qresource prefix="/notes">
     <file>qml/Main.qml</file>
+    <file>qml/NoteView.qml</file>
+    <file>qml/SyncDialog.qml</file>
     <file>qml/Library.qml</file>
     <file>qml/Editor.qml</file>
     <file>qml/Btn.qml</file>
@@ -10,6 +12,7 @@
     <file>qml/PageOverview.qml</file>
     <file>qml/LinkDialog.qml</file>
     <file>qml/PdfDialog.qml</file>
+    <file>finenotes/finenotes.js</file>
     <file>icons/addpage.svg</file>
     <file>icons/back.svg</file>
     <file>icons/ballpoint.svg</file>
@@ -27,6 +30,7 @@
     <file>icons/marker.svg</file>
     <file>icons/move.svg</file>
     <file>icons/next.svg</file>
+    <file>icons/note.svg</file>
     <file>icons/notebook.svg</file>
     <file>icons/pencil.svg</file>
     <file>icons/prev.svg</file>
