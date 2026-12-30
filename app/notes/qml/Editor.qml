@@ -114,16 +114,20 @@ Item {
             Btn { icon: "template"; text: "Template"; enabledLook: notes.canEdit; onClicked: picker.visible = true }
             Btn { icon: "trash"; text: "Delete page"; enabledLook: notes.canEditPages; onClicked: notes.deletePage() }
             Btn { icon: "export"; text: "Export PDF"; onClicked: notes.exportPdf() }
+            Btn { objectName: "backButton"; icon: "prev"; text: "Back"; visible: notes.canGoBack; onClicked: notes.goBack() }
+            Btn { text: "Connect Wi-Fi"; visible: notes.vaultNotebook && sync.configured && !sync.online; onClicked: sync.connectWifi() }
         }
         Text {
             anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
             visible: notes.mode !== "lasso"
-            text: notes.status !== "" ? notes.status : (canvas.penSeen ? "Pen active, finger ignored" : "")
+            text: notes.status !== "" ? notes.status : notes.vaultNotebook && sync.configured && sync.state !== "Connected" ? sync.state : (canvas.penSeen ? "Pen active, finger ignored" : "")
             font.pixelSize: 20
             color: "#444444"
-            width: 300
+            width: 560
             horizontalAlignment: Text.AlignRight
-            elide: Text.ElideLeft
+            wrapMode: Text.Wrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
         }
     }
 

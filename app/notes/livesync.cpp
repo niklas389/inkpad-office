@@ -49,6 +49,13 @@ bool LiveSync::eventFilter(QObject *, QEvent *e) {
     case QEvent::MouseMove:
     case QEvent::KeyPress:
         m_input.start();
+        if (m_away >= 2 && !m_doubt) {
+            const inkbridge::Use u = inkbridge::use();
+            if (!u.front || u.locked) {  // yet it is touched: then only the time since the last touch counts
+                qWarning() << "in use against the system's word: front" << u.front << "locked" << u.locked;
+                m_doubt = true;
+            }
+        }
         if (!m_inUse) QTimer::singleShot(0, this, &LiveSync::tick);
         break;
     default:
@@ -90,7 +97,8 @@ void LiveSync::ask(const char *want) {
 
 // Decides whether the client should run now.
 void LiveSync::tick() {
-    const inkbridge::Use use = inkbridge::use();
+    inkbridge::Use use = inkbridge::use();
+    if (m_doubt) use.front = true, use.locked = false;
     // The first copy is long and starts over when it is stopped: it goes on
     // while the app is in front, touched or not.
     const bool first = QFile::exists(file("setup.txt")) || (configured() && !QFile::exists(file("ready")));
@@ -166,7 +174,7 @@ void LiveSync::check() {
     else if (word == QLatin1String("notempty")) s = QStringLiteral("The vault folder is not empty: rename it, then set up again");
     else if (!configured()) s = QStringLiteral("Not set up");
     else if (!m_inUse) s = QStringLiteral("Paused while the app is not in use");
-    else if (!m_online) s = QStringLiteral("Waiting for Wi-Fi");
+    else if (!m_online) s = unsent() ? QStringLiteral("Wi-Fi is off, changes not sent yet") : QStringLiteral("Waiting for Wi-Fi");
     else if (word == QLatin1String("first")) s = QStringLiteral("First copy of the vault is running");
     else if (word == QLatin1String("retry")) s = QStringLiteral("No connection to the server, trying again");
     else if (word == QLatin1String("starting")) {

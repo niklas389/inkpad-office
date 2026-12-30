@@ -43,6 +43,7 @@ signals:
     void zoomChanged();
 
 protected:
+    void handleTouch(QTouchEvent *e);
     void touchEvent(QTouchEvent *e) override;
     void mousePressEvent(QMouseEvent *e) override;   // desktop / offscreen testing
     void mouseMoveEvent(QMouseEvent *e) override;
@@ -76,6 +77,10 @@ private:
     int m_chipTap = -1;                 // link chip under the current touch
     QPointF m_chipPos;
     QElapsedTimer m_chipClock;          // a palm resting on a chip is not a tap
+    // a finger's tap on a link of a FineNotes page
+    bool m_linkTap = false;
+    QPointF m_linkPos;
+    QElapsedTimer m_linkClock, m_lastPen;
     inkcore::RectF m_scaleFrom;         // selection bounds when resizing started
     void scheduleFlush();               // one screen update for a burst of segments
     bool m_flushQueued = false;

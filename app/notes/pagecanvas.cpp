@@ -719,6 +719,27 @@ void PageCanvas::previewGesture(float ratio, QPointF midS, QPointF midC) {
 }
 
 void PageCanvas::touchEvent(QTouchEvent *e) {
+    // A short tap with a finger follows a link; the pen writes, unless the page
+    // is view only. A hand laid down while writing is no tap.
+    const bool one = e->points().size() == 1;
+    if (e->type() == QEvent::TouchBegin) {
+        m_linkTap = one && m_phase == Phase::Idle && m_backend && m_backend->isVaultNotebook() &&
+                    (!m_lastPen.isValid() || m_lastPen.elapsed() > 1500);
+        if (one) m_linkPos = e->points().first().position();
+        m_linkClock.start();
+    } else if (!one || e->type() == QEvent::TouchCancel ||
+               std::hypot(e->points().first().position().x() - m_linkPos.x(), e->points().first().position().y() - m_linkPos.y()) > 20) {
+        m_linkTap = false;
+    }
+    handleTouch(e);
+    const bool pen = m_touchPen.valid && m_touchPen.devtype == 2;
+    if (pen) m_lastPen.start();
+    if (e->type() != QEvent::TouchEnd || !m_linkTap) return;
+    m_linkTap = false;
+    if (m_linkClock.elapsed() < 600 && (!m_backend->canEdit() || (inkbridge::available() && !pen))) m_backend->followLinkAt(toPage(m_linkPos));
+}
+
+void PageCanvas::handleTouch(QTouchEvent *e) {
     e->accept();
     // a single touch (finger or pen) on a link chip opens the planner on release
     if (e->type() == QEvent::TouchBegin && e->points().size() == 1 && m_phase == Phase::Idle) {

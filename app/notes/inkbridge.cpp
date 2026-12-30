@@ -183,6 +183,11 @@ Use use() {
         u.front = IsTaskActive() != 0;
         u.locked = get_keylock() != 0;
         u.online = (QueryNetwork() & 0xf00) != 0;  // NET_CONNECTED
+        if (!u.online) {  // the kernel knows too: is there a way out?
+            QFile f(QStringLiteral("/proc/net/route"));
+            const QList<QByteArray> lines = f.open(QIODevice::ReadOnly) ? f.readAll().split('\n') : QList<QByteArray>();
+            for (qsizetype i = 1; i < lines.size(); i++) u.online |= lines[i].split('\t').value(1) == "00000000";
+        }
     } else if (qEnvironmentVariableIsSet("INKNOTES_FAKEUSE")) {
         // tests: a file with any of the words "front", "locked", "online"
         QFile f(qEnvironmentVariable("INKNOTES_FAKEUSE"));

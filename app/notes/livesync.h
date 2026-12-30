@@ -4,6 +4,7 @@
 // otherwise keep Wi-Fi on, and Wi-Fi keeps the InkPad from sleeping.
 #pragma once
 #include <QElapsedTimer>
+#include <QFile>
 #include <QObject>
 #include <QString>
 #include <QTimer>
@@ -14,6 +15,7 @@ class LiveSync : public QObject {
     Q_PROPERTY(bool configured READ configured NOTIFY changed)      // set up with a server
     Q_PROPERTY(QString state READ state NOTIFY changed)             // for people
     Q_PROPERTY(bool online READ online NOTIFY changed)
+    Q_PROPERTY(bool unsent READ unsent NOTIFY changed)              // changes still only on this device
     Q_PROPERTY(bool setupFileFound READ setupFileFound NOTIFY changed)
     Q_PROPERTY(QString setupFile READ setupFile CONSTANT)
 public:
@@ -24,6 +26,7 @@ public:
     QString state() const { return m_state; }
     QString setupFile() const { return m_dir + QStringLiteral("/livesync-setup.txt"); }
     bool online() const { return m_online; }
+    bool unsent() const { return QFile::exists(file("unsent")); }
     void start();
     void leave();                       // the app ends
     void written();                     // the app wrote into the vault
@@ -51,4 +54,5 @@ private:
     int m_idleMs;
     int m_away = 0;                     // looks in a row at which the app was not in front, or locked
     bool m_inUse = true, m_online = true;
+    bool m_doubt = false;               // the system said "not in front" or "locked" while the app was touched
 };

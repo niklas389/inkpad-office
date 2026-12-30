@@ -10,6 +10,7 @@
 #include <QJsonArray>
 #include <QMap>
 #include <QObject>
+#include <QPointF>
 #include <QSet>
 #include <QString>
 #include <atomic>
@@ -68,6 +69,11 @@ public:
     QString paperName(const inkcore::Page &p) { return paperOf(p).name; }
     QString paperKind(const inkcore::Page &p) { return paperOf(p).kind; }    // FineNotes' word for its template
     double paperSpacing(const inkcore::Page &p) { return paperOf(p).factor; }  // 1: the template's own spacing
+    // What a tap at `at` (page units) leads to: a link's target as FineNotes
+    // writes it ("Note#Heading", "#page=3", "https://..."), or "".
+    QString linkAt(const inkcore::Notebook &nb, size_t page, QPointF at);
+    int pageOf(const QString &subpath);  // the page "#page=3" or "#Page 3" names, from 0, or -1
+
     // The same page with another template, and a new page after page `at`.
     std::string withTemplate(const inkcore::Page &p, const QString &kind, double factor);
     inkcore::Page pageAfter(const inkcore::Notebook &nb, size_t at);
@@ -104,6 +110,9 @@ private:
     std::map<std::string, std::unordered_map<const inkcore::Stroke *, Known>> m_known;
     int m_nextHandle = 1;
     std::map<std::string, QJsonArray> m_elements;  // shown only, by page id
+    struct InkLink { QRectF box; QString target; };
+    std::map<std::string, QVector<InkLink>> m_links;  // linked ink, by page id
+    static QVector<InkLink> linksOf(const QJsonArray &a);
     QHash<QString, Paper> m_papers;
     QHash<QString, QImage> m_images;
     std::map<std::string, std::string> m_ids;      // app page id -> FineNotes page id (engine thread, read after finish())

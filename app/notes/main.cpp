@@ -519,8 +519,9 @@ int main(int argc, char *argv[]) {
                 for (int i = 0; i < backend.pageCount() && i < 12; i++) { backend.goToPage(i); shot(i); }
             backend.goToPage(0);
             const QStringList steps = qEnvironmentVariable("INKNOTES_STEPS", QStringLiteral("draw,erase,move,undo,copypage,addpage,template,wait")).split(',');
+            int n0 = 0;
             for (const QString &step : steps) {
-                const int before = n();
+                const int before = backend.isOpen() ? n() : 0;
                 if (step == QLatin1String("draw")) {
                     for (const char *tool : {"ballpoint", "fineliner", "marker", "highlighter", "pencil", "calligraphy"}) {
                         backend.setTool(QString::fromLatin1(tool));
@@ -556,6 +557,25 @@ int main(int argc, char *argv[]) {
                 else if (step == QLatin1String("firsttoend")) backend.movePage(0, backend.pageCount() - 1);
                 else if (step == QLatin1String("template")) backend.setTemplate(QStringLiteral("grid"), 2);
                 else if (step == QLatin1String("fetch")) backend.fetchChanges();
+                else if (step == QLatin1String("back")) backend.goBack();
+                else if (step == QLatin1String("closenote")) backend.closeDocument();
+                else if (step.startsWith(QLatin1String("tap:"))) {  // tap:<x>:<y> in FineNotes page pixels
+                    const QStringList at = step.split(':');
+                    const QPointF to = QPointF(at.value(1).toDouble(), at.value(2).toDouble()) * VaultNotebook::kScale;
+                    bool hit = false;
+                    if (at.size() > 3) {  // tap:<x>:<y>:finger goes through the page view; followed there on view-only pages
+                        const inkcore::Page *p = backend.page();
+                        const double fit = std::min(c->width() / p->width, c->height() / p->height);
+                        const QPoint sp = c->mapToScene(to * fit + QPointF(std::round((c->width() - p->width * fit) / 2), 0)).toPoint();
+                        static QPointingDevice *finger = QTest::createTouchDevice();
+                        QTest::touchEvent(w, finger).press(0, sp, w);
+                        QTest::touchEvent(w, finger).release(0, sp, w);
+                        hit = backend.canGoBack();
+                    } else hit = backend.followLinkAt(to);
+                    qInfo().noquote() << "vaulttest:" << step << (hit ? "link" : "no link") << "->" << (backend.isOpen() ? backend.title() : backend.docPath()) << "page" << backend.pageIndex() + 1 << backend.status();
+                    shot(30 + n0++);
+                    if (!backend.isOpen()) continue;
+                }
                 else if (step == QLatin1String("wait")) {
                     QElapsedTimer t;
                     t.start();

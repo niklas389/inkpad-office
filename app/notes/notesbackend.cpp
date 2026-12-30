@@ -9,6 +9,7 @@
 #include <QDir>
 #include <QFile>
 #include <QRegularExpression>
+#include <QUrl>
 #include <QSettings>
 #include <QtDebug>
 #include <QPageSize>
@@ -349,6 +350,8 @@ void NotesBackend::closeNotebook() {
     m_ed.reset();
     m_nb.reset();
     m_sel = {};
+    // following a link puts its way back in place again
+    while (!m_back.isEmpty() && m_back.back().docs >= m_docs.size()) m_back.pop_back();
     emit documentChanged();
     refresh();
 }
@@ -1042,16 +1045,73 @@ void NotesBackend::closeDocument() {
     if (m_docs.isEmpty()) return;
     m_docs.pop_back();
     emit docChanged();
+    // the note was opened by a link in a notebook: back to that page
+    if (!m_nb && !m_back.isEmpty() && m_back.back().docs == m_docs.size()) goBack();
+}
+
+// Opens a vault notebook at a page, keeping the way back.
+void NotesBackend::openPlace(const QString &file, int page) {
+    if (!m_vn || m_vn->file() != file) {
+        const QVector<Place> back = m_back;
+        openNotebook(file);
+        m_back = m_vn ? back : QVector<Place>();
+    }
+    if (m_vn && page >= 0) goToPage(page);
+    emit pageChanged();
+}
+
+void NotesBackend::goBack() {
+    if (m_back.isEmpty()) return;
+    const Place p = m_back.takeLast();
+    openPlace(p.file, p.page);
+}
+
+bool NotesBackend::followLinkAt(QPointF at) {
+    if (!m_vn) return false;
+    const QString target = m_vn->linkAt(*m_nb, m_page, at);
+    if (target.isEmpty()) return false;
+    qInfo() << "link tapped:" << target;
+    followLink(target);
+    return true;
 }
 
 void NotesBackend::followLink(const QString &target) {
-    const QString file = m_vault.resolve(target.section('#', 0, 0).section('|', 0, 0), docPath(),
-                                         {QString(), QStringLiteral(".md"), QStringLiteral(".notebook.md"), QStringLiteral(".page.md")});
+    setStatus(QString());
+    static const QRegularExpression web(QStringLiteral("^([a-z][a-z0-9+.-]*:|www\\.)"), QRegularExpression::CaseInsensitiveOption);
+    if (web.match(target).hasMatch()) return setStatus(QStringLiteral("Web links cannot be opened here: %1").arg(target));
+    const QString link = target.section('|', 0, 0), name = link.section('#', 0, 0).trimmed();
+    const QString sub = link.contains('#') ? link.mid(link.indexOf('#')) : QString();
+    const QString from = m_vn ? m_vn->file() : docPath();
+    const QStringList ends{QString(), QStringLiteral(".md"), QStringLiteral(".notebook.md"), QStringLiteral(".page.md")};
+    const auto find = [&](const QString &n) {
+        QString f = m_vault.resolve(n, from, ends);
+        if (f.isEmpty() && n.contains('%')) f = m_vault.resolve(QUrl::fromPercentEncoding(n.toUtf8()), from, ends);
+        return f;
+    };
+    QString file = name.isEmpty() ? from : find(name);
     if (file.isEmpty()) {
-        setStatus(QStringLiteral("\"%1\" is not in the vault").arg(target));
+        m_vault.forget();  // it may have arrived since the names were read
+        file = find(name);
+    }
+    const Place here{from, (int)m_page, m_docs.size()};
+    const bool inNotebook = m_vn != nullptr;
+    if (file.isEmpty()) {
+        setStatus(QStringLiteral("\"%1\" is not in the vault").arg(name));
     } else if (Vault::isNotebook(file)) {
-        openNotebook(file);
+        openPlace(file, -1);
+        if (!m_vn) return;
+        const int page = sub.isEmpty() ? -1 : m_vn->pageOf(sub);
+        if (inNotebook && (file != from || (page >= 0 && page != here.page))) m_back.push_back(here);
+        if (page >= 0) goToPage(page);
+        else if (!sub.isEmpty()) setStatus(QStringLiteral("The page \"%1\" was not found").arg(sub.mid(1)));
+        emit pageChanged();
     } else if (file.endsWith(QLatin1String(".md"), Qt::CaseInsensitive)) {
+        const QVector<Place> back = m_back;
+        if (inNotebook) {
+            closeNotebook();
+            m_back = back;
+            m_back.push_back(here);
+        }
         openDocument(file);
     } else {
         setStatus(QStringLiteral("%1 cannot be shown here").arg(QFileInfo(file).fileName()));

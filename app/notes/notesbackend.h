@@ -34,6 +34,7 @@ class NotesBackend : public QObject {
     Q_PROPERTY(QString rootDir READ rootDir CONSTANT)
     Q_PROPERTY(int thumbRev READ thumbRev NOTIFY thumbsChanged)
     Q_PROPERTY(QVariantList links READ links NOTIFY pageChanged)
+    Q_PROPERTY(bool canGoBack READ canGoBack NOTIFY pageChanged)
     // Obsidian vault: FineNotes notebooks are opened like our own, ordinary notes only shown
     Q_PROPERTY(bool inVault READ inVault NOTIFY notebooksChanged)          // the library shows the vault
     Q_PROPERTY(bool vaultNotebook READ isVaultNotebook NOTIFY documentChanged)
@@ -84,7 +85,10 @@ public:
     Q_INVOKABLE void openVault();
     Q_INVOKABLE void fetchChanges() { reloadVault(true); }  // refresh button
     Q_INVOKABLE void openDocument(const QString &path);
-    Q_INVOKABLE void followLink(const QString &target);  // from the note being shown
+    Q_INVOKABLE void followLink(const QString &target);  // from the note or notebook being shown
+    bool followLinkAt(QPointF at);         // a tap on the open page (page units); false: no link there
+    Q_INVOKABLE void goBack();             // to where the last link was followed
+    bool canGoBack() const { return !m_back.isEmpty(); }
     Q_INVOKABLE void closeDocument();                    // back to the note before it, or the library
 
     void setTool(const QString &t);
@@ -221,6 +225,9 @@ private:
     QString m_vaultKind = QStringLiteral("ruled-wide");
     int m_vaultSpacing = 1;
     QStringList m_docs;
+    struct Place { QString file; int page; qsizetype docs; };  // docs: how many notes were open below it
+    QVector<Place> m_back;
+    void openPlace(const QString &file, int page);
     bool m_opening = false;
     qint64 m_openMs = 0;                      // how long the vault notebook took to read
     QString m_status;

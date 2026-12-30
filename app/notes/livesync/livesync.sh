@@ -94,6 +94,9 @@ while :; do
     say starting
     from=$(($(wc -c < "$log") + 1))
     echo "[Daemon] starting"   # what the app reads until the client says more
+    # each file is watched on its own, and the system allows only so many
+    # watches: then look every 10 s instead (more work, so only if needed)
+    if [ -f "$state/polling" ]; then export CHOKIDAR_USEPOLLING=1 CHOKIDAR_INTERVAL=10000; fi
     cli daemon --interval 5 & child=$!
     up=0 left=0 sending=0
     while kill -0 $child 2>/dev/null; do
@@ -117,6 +120,7 @@ while :; do
     done
     wait $child; child=
     echo "client ended after $up s"
+    if [ ! -f "$state/polling" ] && tail -c +$from "$log" | grep -q ENOSPC; then touch "$state/polling"; echo "too many files to watch"; continue; fi
     [ $up -gt 60 ] && pause=5
     say retry
     pause_for $pause

@@ -4,8 +4,9 @@
 import { LIGHT_PAPER, drawSynthetic } from "@fn/canvas/backdrop";
 import type { Backdrop, Page, PageGeometry, TextBoxElement } from "@fn/model/document";
 import { pdfFrameOf } from "@fn/model/document";
+import { textSegments } from "@fn/model/text-links";
 
-export type Op = (string | number)[];
+export type Op = (string | number | string[][])[];
 /** x, y scale and shift: rulings use no rotation or skew. */
 type M = [number, number, number, number, number, number];
 
@@ -232,11 +233,24 @@ export function paperOps(b: Backdrop, g: PageGeometry): Op[] {
   return round(rec.ops);
 }
 
+/** A box's text and, when it has links, its runs `[shown, target?]`; Markdown gets its wikilinks as `[shown](fn:target)`. */
+function boxText(b: Partial<TextBoxElement> & { text: string }): [string] | [string, string[][]] {
+  const caps = (s: string): string => (b.caps ? s.toUpperCase() : s);
+  const runs = textSegments(b.text);
+  if (!runs.some((r) => r.target !== undefined)) return [caps(b.text)];
+  if (!b.markdown) return ["", runs.map((r) => (r.target === undefined ? [caps(r.text)] : [caps(r.text), r.target]))];
+  return [b.text.replace(/\[\[([^[\]\n]+?)\]\]/g, (_, w: string) => {
+    const bar = w.indexOf("|"), target = (bar < 0 ? w : w.slice(0, bar)).trim();
+    const to = encodeURIComponent(target).replace(/[()]/g, (c) => (c === "(" ? "%28" : "%29"));
+    return `[${(bar < 0 ? w : w.slice(bar + 1)).trim()}](fn:${to})`;
+  })];
+}
+
 function textOp(b: Pick<TextBoxElement, "x" | "y" | "w" | "text" | "color" | "fontSize"> & Partial<TextBoxElement>): Op {
   return ["b", greyOf(b.color), b.x, b.y, b.w, b.h ?? 0, b.fontSize, b.bold ? 1 : 0, b.italic ? 1 : 0,
     b.align === "center" ? 1 : b.align === "right" ? 2 : 0, b.lineHeight ?? 1.3, b.padding ?? 0, b.rotation ?? 0,
     b.fill ? greyOf(b.fill) : -1, b.border ? greyOf(b.border.color) : -1, b.border?.width ?? 0,
-    b.markdown ? 1 : 0, b.caps ? b.text.toUpperCase() : b.text];
+    b.markdown ? 1 : 0, ...boxText(b)];
 }
 
 /** Everything on a page besides its paper and its ink: shown, never edited here. */

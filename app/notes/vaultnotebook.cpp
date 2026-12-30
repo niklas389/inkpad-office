@@ -10,7 +10,10 @@
 #include <QJsonDocument>
 #include <QPainter>
 #include <QPointer>
+#include <QAbstractTextDocumentLayout>
+#include <QTextBlock>
 #include <QTextBlockFormat>
+#include <QTransform>
 #include <QTextCursor>
 #include <QRegularExpression>
 #include <QSettings>
@@ -203,6 +206,7 @@ bool VaultNotebook::take(const QJsonObject &r, Notebook &out, QString *error) {
     m_known.clear();
     m_elements.clear();
     m_readOnly.clear();
+    m_links.clear();
     out = Notebook();
     out.title = Vault::titleOf(m_file).toStdString();
     out.id = m_file.toStdString();
@@ -217,6 +221,7 @@ bool VaultNotebook::take(const QJsonObject &r, Notebook &out, QString *error) {
         p.paper = o[QStringLiteral("paper")].toString().toStdString();
         if (o.contains(QStringLiteral("ro"))) m_readOnly.insert(p.id);
         m_elements[p.id] = o[QStringLiteral("ops")].toArray();
+        m_links[p.id] = linksOf(o[QStringLiteral("links")].toArray());
         auto &known = m_known[p.id];
         for (const QJsonValue &sv : o[QStringLiteral("ink")].toArray()) {
             const QJsonObject so = sv.toObject();
@@ -304,12 +309,14 @@ void VaultNotebook::save(const Notebook &nb, const std::set<std::string> &change
         pages.push_back(o);
     }
     auto ok = std::make_shared<bool>(false);
-    m_engine->queue([this, ok, pages, session = m_session, dir = m_pages] {
+    auto links = std::make_shared<QJsonObject>();
+    m_engine->queue([this, ok, links, pages, session = m_session, dir = m_pages] {
         QElapsedTimer t;
         t.start();
         const QJsonObject r = m_engine->run("save", {{QStringLiteral("session"), session}, {QStringLiteral("pages"), pages}});
         m_failed = true;  // until every file is written
         if (!r.contains(QStringLiteral("files"))) return;
+        *links = r[QStringLiteral("links")].toObject();
         const QJsonObject ids = r[QStringLiteral("ids")].toObject();
         for (auto it = ids.begin(); it != ids.end(); ++it) m_ids[it.key().toStdString()] = it.value().toString().toStdString();
         // page files first, the list of them last (the order the engine gives)
@@ -330,8 +337,16 @@ void VaultNotebook::save(const Notebook &nb, const std::set<std::string> &change
         }
         *ok = all;
         m_failed = !all;
-    }, [this, ok, self = QPointer<VaultNotebook>(this)] {
-        if (self) emit saved(*ok);
+    }, [this, ok, links, session = m_session, self = QPointer<VaultNotebook>(this)] {
+        if (!self) return;
+        // linked ink that was moved or erased takes its underline along
+        for (auto it = links->begin(); it != links->end() && session == m_session; ++it) {
+            const QVector<InkLink> now = linksOf(it.value().toArray());
+            if (now.isEmpty() && m_links[it.key().toStdString()].isEmpty()) continue;
+            m_links[it.key().toStdString()] = now;
+            m_revision++;
+        }
+        emit saved(*ok);
     });
 }
 
@@ -367,6 +382,127 @@ Page VaultNotebook::pageAfter(const Notebook &nb, size_t at) {
 }
 
 static QColor grey(double g) { const int v = std::clamp((int)g, 0, 255); return QColor(v, v, v); }
+
+QVector<VaultNotebook::InkLink> VaultNotebook::linksOf(const QJsonArray &a) {
+    QVector<InkLink> out;
+    for (const QJsonValue &v : a) {
+        const QJsonArray l = v.toArray();
+        out.push_back({QRectF(QPointF(l.at(0).toDouble(), l.at(1).toDouble()), QPointF(l.at(2).toDouble(), l.at(3).toDouble())), l.at(4).toString()});
+    }
+    return out;
+}
+
+// A text box as FineNotes lays it out, in its own pixels; returns its height.
+static double layoutBox(QTextDocument &doc, const QJsonArray &o) {
+    const auto n = [&o](int i) { return o.at(i).toDouble(); };
+    const double pad = n(11);
+    QFont f;
+    f.setPixelSize(std::max(1, (int)std::lround(n(6))));
+    f.setBold(n(7) != 0);
+    f.setItalic(n(8) != 0);
+    doc.setDefaultFont(f);
+    doc.setDocumentMargin(0);
+    QTextOption opt(n(9) == 1 ? Qt::AlignHCenter : n(9) == 2 ? Qt::AlignRight : Qt::AlignLeft);
+    opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    doc.setDefaultTextOption(opt);
+    if (n(16) != 0) {
+        doc.setMarkdown(o.at(17).toString());
+        QVector<QPair<int, int>> links;  // links look like links
+        for (QTextBlock b = doc.begin(); b.isValid(); b = b.next())
+            for (auto it = b.begin(); !it.atEnd(); ++it)
+                if (it.fragment().charFormat().isAnchor()) links.push_back({it.fragment().position(), it.fragment().length()});
+        QTextCharFormat under;
+        under.setFontUnderline(true);
+        for (const auto &l : links) {
+            QTextCursor c(&doc);
+            c.setPosition(l.first);
+            c.setPosition(l.first + l.second, QTextCursor::KeepAnchor);
+            c.mergeCharFormat(under);
+        }
+    } else if (o.size() > 18) {  // with links: runs of [shown, target]
+        QTextCursor c(&doc);
+        for (const QJsonValue &v : o.at(18).toArray()) {
+            const QJsonArray run = v.toArray();
+            QTextCharFormat cf;
+            if (run.size() > 1) {
+                cf.setAnchor(true);
+                cf.setAnchorHref(run.at(1).toString());
+                cf.setFontUnderline(true);
+            }
+            c.insertText(run.at(0).toString(), cf);
+        }
+    } else doc.setPlainText(o.at(17).toString());
+    doc.setTextWidth(std::max(10.0, n(4) - 2 * pad));
+    QTextCursor c(&doc);
+    c.select(QTextCursor::Document);
+    QTextBlockFormat bf;
+    bf.setLineHeight(n(10) * 100 / 1.17, QTextBlockFormat::ProportionalHeight);
+    c.mergeBlockFormat(bf);
+    QTextCharFormat cf;
+    cf.setForeground(grey(std::min(n(1), 150.0)));
+    c.mergeCharFormat(cf);
+    return n(5) > 0 ? n(5) : doc.size().height() + 2 * pad;
+}
+
+int VaultNotebook::pageOf(const QString &subpath) {
+    return m_engine->call("pageOf", {{QStringLiteral("session"), m_session}, {QStringLiteral("subpath"), subpath}})[QStringLiteral("page")].toInt(-1);
+}
+
+QString VaultNotebook::linkAt(const Notebook &nb, size_t page, QPointF at) {
+    const Page &p = nb.pages[page];
+    const QPointF q = at / kScale;
+    std::string id = p.id;
+    const InkLink *best = nullptr;  // the smallest around the finger
+    for (const InkLink &l : m_links[id])
+        if (l.box.adjusted(-12, -12, 12, 12).contains(q) && (!best || l.box.width() * l.box.height() < best->box.width() * best->box.height())) best = &l;
+    if (best) return best->target;
+    if (!m_elements.count(id) && !p.copied_from.empty()) id = p.copied_from;
+    const QJsonArray ops = m_elements[id];
+    for (qsizetype i = ops.size() - 1; i >= 0; i--) {
+        const QJsonArray o = ops.at(i).toArray();
+        if (o.at(0).toString() != QLatin1String("b")) continue;
+        const auto n = [&o](int k) { return o.at(k).toDouble(); };
+        QTextDocument doc;
+        const double h = layoutBox(doc, o);
+        QTransform t;
+        t.translate(n(2) + n(4) / 2, n(3) + h / 2);
+        t.rotate(n(12) * 180 / M_PI);
+        t.translate(-n(4) / 2 + n(11), -h / 2 + n(11));
+        const QPointF in = t.inverted().map(q);
+        for (const QPointF &d : {QPointF(0, 0), QPointF(0, -8), QPointF(0, 8), QPointF(-8, 0), QPointF(8, 0)}) {
+            const QString a = doc.documentLayout()->anchorAt(in + d);
+            if (a.isEmpty()) continue;
+            return a.startsWith(QLatin1String("fn:")) ? QUrl::fromPercentEncoding(a.mid(3).toUtf8()) : a;
+        }
+    }
+    for (const QJsonValue &v : paperOf(p).ops) {
+        const QJsonArray o = v.toArray();
+        if (o.at(0).toString() != QLatin1String("p")) continue;
+        const QString link = o.at(1).toString(), path = m_vault->resolve(link, m_file);
+        const QRectF r(o.at(3).toDouble(), o.at(4).toDouble(), o.at(5).toDouble(), o.at(6).toDouble());
+        if (path.isEmpty() || !r.contains(q)) return {};
+        // where the finger is on the PDF page before it was turned, 0..1
+        double x = (q.x() - r.x()) / r.width(), y = (q.y() - r.y()) / r.height();
+        for (int turn = o.at(7).toInt() & 3; turn > 0; turn--) {
+            const double was = x;
+            x = y;
+            y = 1 - was;
+        }
+        const int from = o.at(2).toInt();
+        const QSizeF size = m_pdf->pageSize(path, from);
+        const PdfPages::Link l = m_pdf->linkAt(path, from, QPointF(x * size.width(), y * size.height()));
+        if (l.page < 0) return l.url;
+        // the page of the notebook that shows it, the nearest one
+        int to = -1;
+        for (int i = 0; i < (int)nb.pages.size(); i++) {
+            const QJsonArray other = paperOf(nb.pages[(size_t)i]).ops.at(0).toArray();
+            if (other.at(0).toString() != QLatin1String("p") || other.at(1).toString() != link || other.at(2).toInt() != l.page) continue;
+            if (to < 0 || std::abs(i - (int)page) < std::abs(to - (int)page)) to = i;
+        }
+        return QStringLiteral("#page=%1").arg(to < 0 ? 0 : to + 1);
+    }
+    return {};
+}
 
 void VaultNotebook::drawOps(QPainter &g, const QJsonArray &ops, float scale, QSize page, QRect clip) {
     const float k = scale * kScale;  // screen pixels per FineNotes pixel
@@ -418,27 +554,7 @@ void VaultNotebook::drawOps(QPainter &g, const QJsonArray &ops, float scale, QSi
         } else if (kind == QLatin1String("b")) {
             const double pad = n(11);
             QTextDocument doc;
-            QFont f;
-            f.setPixelSize(std::max(1, (int)std::lround(n(6))));
-            f.setBold(n(7) != 0);
-            f.setItalic(n(8) != 0);
-            doc.setDefaultFont(f);
-            doc.setDocumentMargin(0);
-            QTextOption opt(n(9) == 1 ? Qt::AlignHCenter : n(9) == 2 ? Qt::AlignRight : Qt::AlignLeft);
-            opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
-            doc.setDefaultTextOption(opt);
-            if (n(16) != 0) doc.setMarkdown(o.at(17).toString());
-            else doc.setPlainText(o.at(17).toString());
-            doc.setTextWidth(std::max(10.0, n(4) - 2 * pad));
-            QTextCursor c(&doc);
-            c.select(QTextCursor::Document);
-            QTextBlockFormat bf;
-            bf.setLineHeight(n(10) * 100 / 1.17, QTextBlockFormat::ProportionalHeight);
-            c.mergeBlockFormat(bf);
-            QTextCharFormat cf;
-            cf.setForeground(grey(std::min(n(1), 150.0)));
-            c.mergeCharFormat(cf);
-            const double h = n(5) > 0 ? n(5) : doc.size().height() + 2 * pad;
+            const double h = layoutBox(doc, o);
             g.save();
             g.translate(n(2) + n(4) / 2, n(3) + h / 2);
             g.rotate(n(12) * 180 / M_PI);
@@ -537,6 +653,9 @@ void VaultNotebook::paint(const Page &p, float scale, QRect clip, uchar *ink, in
             g.scale(scale * kScale, scale * kScale);
         }
         if (el != m_elements.end()) drawOps(g, el->second, scale, size, clip);
+        g.setPen(QPen(grey(90), 2));
+        for (const InkLink &l : m_links[p.id])
+            g.drawLine(QPointF(l.box.left(), l.box.bottom() + 5), QPointF(l.box.right(), l.box.bottom() + 5));
     }
     multiplyInto(ink, stride, bg, clip.width(), clip.height());
 }

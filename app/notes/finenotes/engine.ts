@@ -16,6 +16,9 @@ import { duplicatePageAfter } from "@fn/model/page-commands";
 import { buildNewDocument, DEFAULT_NOTEBOOK_CHOICES, newNoteBody } from "@fn/model/new-notebook";
 import { parseInkFile } from "@fn/model/serialize";
 import { hasLayers, isLocked, layerOf } from "@fn/model/layers";
+import { findRegion, regionSubpathName } from "@fn/model/regions";
+import { findSpot } from "@fn/model/spot-link";
+import { pageFromSubpath } from "@fn/search/notebook-search";
 import { foldedAway, noteAt } from "@fn/model/sticky-notes";
 import {
   TEMPLATE_SECTIONS, paperColorOf, paperTemplateFor, repeatedPaper, shapePageFor, templateBackdrop, templateName,
@@ -87,6 +90,31 @@ function strokeOut(session: Session, s: Stroke, dark: boolean): unknown {
   };
 }
 
+/** Linked ink: `[left, top, right, bottom, target]` of each link. */
+function linksOut(page: Page): unknown[] {
+  return (page.links ?? []).flatMap((link) => {
+    const box = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const s of page.strokes) {
+      if (!link.strokes.includes(s.id) || foldedAway(page, s)) continue;
+      for (let i = 0; i + 2 < s.pts.length; i += 3) {
+        box[0] = Math.min(box[0], s.pts[i]); box[1] = Math.min(box[1], s.pts[i + 1]);
+        box[2] = Math.max(box[2], s.pts[i]); box[3] = Math.max(box[3], s.pts[i + 1]);
+      }
+    }
+    return box[0] <= box[2] ? [[...box, link.target]] : [];
+  });
+}
+
+/** {session, subpath: "#page=3"} -> the page a link into this notebook names, from 0, or -1. */
+function pageOf(arg: { session: number; subpath: string }): unknown {
+  const pages = sessions.get(arg.session)?.doc.pages ?? [];
+  let subpath = arg.subpath;
+  try { subpath = decodeURIComponent(subpath); } catch { /* not an escape after all */ }
+  const page = findSpot(pages, subpath)?.index ?? pageFromSubpath(subpath, pages.length);
+  const name = page === null ? regionSubpathName(subpath) : null;
+  return { page: page ?? (name !== null ? findRegion(pages, name)?.index : undefined) ?? -1 };
+}
+
 function pageOut(session: Session, page: Page, readOnly: boolean): unknown {
   const dark = isDarkPaper(page.backdrop);
   const ops = elementOps(page);
@@ -99,7 +127,7 @@ function pageOut(session: Session, page: Page, readOnly: boolean): unknown {
   session.pages.set(page.id, page);
   return {
     id: page.id, w: page.geometry.width, h: page.geometry.height,
-    paper: JSON.stringify(page.backdrop), ops, ink,
+    paper: JSON.stringify(page.backdrop), ops, ink, links: linksOut(page),
     ...(readOnly ? { ro: 1 } : {}), ...(dark ? { dark: 1 } : {}),
   };
 }
@@ -310,7 +338,10 @@ function save(arg: { session: number; pages: PageIn[] }): unknown {
   }
   doc.pages = pages;
   const files = session.writer.save(doc, changed);
-  return { files, ids: Object.fromEntries(arg.pages.map((p) => [p.id, session.pages.get(p.id)?.id])) };
+  return {
+    files, ids: Object.fromEntries(arg.pages.map((p) => [p.id, session.pages.get(p.id)?.id])),
+    links: Object.fromEntries(arg.pages.filter((p) => p.ink).map((p) => [p.id, linksOut(session.pages.get(p.id) as Page)])),
+  };
 }
 
 /** {session, names, failed}: which files of the last save are on disk. */
@@ -371,7 +402,7 @@ function notebookId(arg: { text: string }): unknown {
 }
 
 const api: Record<string, (arg: never) => unknown> = {
-  notebookId, open, reload, prepare, save, written, close, templates, paper, setPaper, nextPaper, create, deviceId: () => ({ id: randomId() }),
+  notebookId, open, reload, prepare, save, written, close, templates, paper, setPaper, nextPaper, create, pageOf, deviceId: () => ({ id: randomId() }),
 };
 
 /** The one entry point: `inkpadFineNotes(name, json)`. */
